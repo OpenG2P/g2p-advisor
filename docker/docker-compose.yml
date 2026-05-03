@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: g2p-advisor-v2-pg
+    environment:
+      POSTGRES_USER: g2p
+      POSTGRES_PASSWORD: g2p
+      POSTGRES_DB: g2p_advisor
+    ports:
+      - "5432:5432"
+    volumes:
+      - g2p_advisor_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U g2p"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  g2p_advisor_pg:

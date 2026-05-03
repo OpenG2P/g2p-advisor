@@ -1,0 +1,55 @@
+@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Slab:wght@400;500;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-brand-yellow: #f5bb1a;
+  --color-brand-black: #061327;
+  --color-brand-orange: #f07b1a;
+  --color-brand-grey-light: #f6f6f6;
+}
+
+html,
+body {
+  background: var(--color-brand-grey-light);
+  color: var(--color-brand-black);
+  font-family: "Roboto", system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: "Roboto Slab", Georgia, serif;
+}
+
+/* Subtle scrollbar that matches the brand. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-brand-grey-light);
+  border-radius: 6px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-brand-yellow);
+}
+
+/* Markdown body styling — used inside chat bubbles. */
+.prose-chat {
+  @apply prose prose-sm max-w-none text-brand-black;
+}
+.prose-chat code {
+  @apply rounded bg-brand-grey-light px-1 py-0.5 text-[0.85em];
+}
+.prose-chat pre {
+  @apply rounded bg-brand-black/95 p-3 text-white;
+}
+.prose-chat a {
+  @apply text-brand-blue underline;
+}

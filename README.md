@@ -1,0 +1,402 @@
+# g2p-advisor-v2
+
+Design document and roadmap for the next generation of the OpenG2P Advisor — a hosted, login-based desktop-style web app that walks an implementer through deploying OpenG2P, generates a working baseline of customised code in a local sandbox, and hands it off to the implementer when they're satisfied.
+
+This is the **design-phase README**. No code yet. Captures the discussion that produced this design so the implementation work has a single starting point.
+
+---
+
+## What this is
+
+g2p-advisor-v2 is the production successor to the prototype at [`/Users/puneet/Documents/OpenG2P/repos/g2p-advisor`](../g2p-advisor). It serves system integrators and government departments implementing OpenG2P — typically Registry, with PBMS and other modules to follow.
+
+It is hosted (not desktop), single-tenant, login-based via Keycloak, and runs on an AWS host. Initial concurrent usage is expected to be under 10 implementers at a time.
+
+## Relationship to other repos
+
+| Repo | Role |
+|---|---|
+| [`g2p-wiki`](../g2p-wiki) | The knowledge base. Built once, consumed at runtime by the advisor. Replaces v1's RAG entirely. The wiki has its own README and CLAUDE.md describing its internals. **Out of scope for this README.** |
+| [`g2p-advisor`](../g2p-advisor) (v1) | The prototype. Remains runnable as reference. v2 is a fresh implementation, not a refactor; selected components (Keycloak auth pattern, build executor pattern, chat UI scaffold) are copied and adapted. |
+| `openg2p-documentation` | The GitBook source. Authored by the OpenG2P team. Ingested into the wiki. The advisor never reads gitbook directly; it reads the wiki layer. |
+| `g2p-advisor-v2` (this repo) | The advisor app itself. Reads from g2p-wiki, persists per-user/per-project state in Postgres, generates code in per-project workspaces, runs sandboxes via docker-compose. |
+
+## Two operating modes
+
+The app has a hard mode toggle in the UI. The LLM cannot switch modes implicitly; it can only suggest a transition when intent is clear, with explicit user confirmation.
+
+### Chat mode
+
+A conversational interface for general OpenG2P questions. Reads the wiki's index, drills into relevant pages, synthesises an answer, cites pages with `[[wiki-link]]` references and Gitbook URLs. Some chat history is preserved per user for context.
+
+Not project-scoped. One ongoing chat per user (threading deferred to later versions).
+
+### Project mode
+
+The primary value proposition. The advisor walks an implementer through a phased implementation effort, with the wiki's playbooks (currently the Registry use-case-implementation playbook) as the operating contract.
+
+A user can have multiple projects open simultaneously and switch between them. Each project has its own state, sandbox, working_case, and chat thread.
+
+## Phases (Project mode)
+
+The playbook in the wiki defines the phases. v2.0 covers:
+
+- **Phase 1: Requirements** — pure conversation. Advisor walks Discovery items from the playbook, captures answers into the project's working_case, runs Product Feature Discovery against the wiki's Registry feature set, identifies gaps, produces a Requirements Analysis Report.
+- **Phase 2: Build** — code generation, build, sandbox, iterative refinement, handover. Covered in detail below.
+
+**Deferred to v2.1+:**
+- **Phases 3–5 (Sandbox, Pilot, Full Rollout)** — these are about the *implementer's* environments, not the advisor's local sandbox. Advisor's role becomes guidance + checklists rather than direct execution. Designed but not built in v2.0.
+
+## Off-topic handling in Project mode
+
+The advisor classifies each user message in Project mode and behaves accordingly:
+
+| User message intent | Advisor behaviour |
+|---|---|
+| Directly relevant to current phase | Answer in flow |
+| Related to OpenG2P broadly but off the current phase | Brief answer + gentle redirect back to the phase |
+| Unrelated to OpenG2P | Polite redirect: *"For general queries, switch to Chat mode."* |
+
+The model makes this call with appropriate prompting; not deterministic, but good enough.
+
+## The kickstart-then-handover model (Phase 2)
+
+The advisor does NOT integrate with the implementer's git repo or CI/CD during iteration. Instead:
+
+1. **Generation phase (advisor-owned, iterative):**
+   - Advisor clones reference repos (e.g., farmer-extension, registry-docker) into its per-project workspace
+   - Generates customisations based on the project's working_case (which Registers, which fields, which IDs, etc.)
+   - Builds Docker images
+   - Deploys to a per-project local sandbox (docker-compose stack on the AWS host)
+   - User exercises the sandbox, gives feedback, advisor iterates
+
+2. **Handover (one-time):**
+   - When the user is satisfied, the advisor packages everything into a tarball: customised code repos (with a clean local git history), built Docker images (as `docker save` archives), generated helm charts, configuration files, and a manifest describing the customisation decisions
+   - User downloads the tarball, integrates into their own git, deploys to their own environments
+   - Advisor's job is done
+
+Why this model:
+- No implementer git credentials needed during iteration
+- No risk of dirty commits going to implementer's repo
+- Implementer gets a clean baseline with working v0
+- Iteration is fast and contained; handover is one bulk transfer
+
+## The iteration loop (per change during Phase 2)
+
+Each significant change goes through an explicit approval gate:
+
+1. **Propose** — advisor reads wiki + working_case, generates a customisation plan
+2. **Apply** — advisor writes files into workspace; UI shows file diffs side-by-side
+3. **Build** — runs build commands (mvn, npm, docker build), streams logs
+4. **Deploy** — tears down old sandbox, brings up new docker-compose stack
+5. **Test** — user exercises the running sandbox at `https://advisor.example.com/projects/<id>/sandbox/`
+6. **Feedback** — user gives feedback, loop returns to step 1
+
+For v2.0: explicit approval per change. Later versions can offer auto-approve modes for power users.
+
+The advisor maintains a local git history per project workspace so the user can roll back to any prior version.
+
+## Local sandbox
+
+Each Project gets its own docker-compose stack on the AWS host:
+
+- Postgres + customised registry services (staff-portal-api, partner-api, celery, frontend portal) + Keycloak realm seeded with a default admin
+- Dynamically allocated port range per project
+- Reverse-proxied through the advisor at `https://advisor.example.com/projects/<id>/sandbox/`
+- Authenticated via the advisor's Keycloak session — only the project owner can access
+- Auto-start on first access, auto-stop after 4h idle
+- Persistent disk volume per project; "Reset Sandbox" clears state
+
+Resource budget per project: roughly 4–8 containers, 2–4 GB RAM, ~5–10 GB disk. With <10 concurrent projects, the AWS host (16–32 GB RAM, ~200 GB disk) is comfortably sized.
+
+## Multiple projects
+
+A user can have many projects. Each project is one implementation effort (e.g., "Country X Health Workers Registry").
+
+UI:
+- Project mode left sidebar: list of user's projects, current phase, status, "New Project" button
+- Switching projects is one click; the chat thread, working_case, sandbox, artifacts all swap to the selected project
+- A project can be in any phase independently of other projects
+
+Postgres schema (sketch):
+```
+users           (synced from Keycloak)
+projects        (id, user_id, name, current_phase, status, created_at)
+sessions        (id, project_id, started_at, ended_at)
+messages        (id, session_id, role, content, created_at)
+working_cases   (project_id, key, value, set_at)  // structured facts per Discovery item
+artifacts       (project_id, phase, kind, path, created_at)
+reports         (project_id, phase, content, version, approved_at)
+```
+
+## Memory architecture
+
+Four distinct layers, each with a clear purpose:
+
+| Layer | Where | Purpose | Lifetime |
+|---|---|---|---|
+| **Working case** | Postgres JSONB on `projects` | Structured facts the implementer has provided, keyed by Discovery item IDs from the playbook (e.g., `country`, `registry_purpose`, `registers`, `register_columns`) | Lives with the project indefinitely |
+| **Conversation history** | Postgres `messages` table | Full chat log per session | Persists; LLM only sees recent N + auto-summary of older |
+| **Phase artifacts** | Files on disk + Postgres index | Reports, customised code repos, Docker images, Helm output | Persists with project |
+| **Wiki context** | Read-only from `g2p-wiki/` filesystem | Playbooks, entity pages, source pages, lessons | External; advisor reads, never writes |
+
+The working_case schema follows the playbook's Discovery item IDs. When the playbook is updated (new items added, renamed), the working_case adapts automatically. No advisor code change needed to support new questions.
+
+For each LLM turn the advisor builds a prompt of the form:
+
+```
+System: <base advisor prompt>
+        <CLAUDE.md from wiki>
+        <current mode and phase>
+        <playbook page for current phase>
+        <working_case JSON>
+        <recently-relevant wiki pages>
+        
+History: <last N messages, summary of older>
+
+User: <current message>
+```
+
+OpenAI prompt caching (when used) keeps the static parts cheap across turns within a project session.
+
+## Feedback into the Wiki
+
+When a Project session ends, the advisor produces a session digest using an LLM call:
+- Captures: what the user asked that the wiki didn't fully resolve, what unexpected gaps came up, what tactical choices the implementer made and why
+- Auto-PII-scrubbed (Presidio + LLM scrub) — country names, org names, emails, IPs, project codenames removed or generalised
+- Lands in `g2p-wiki/lessons/proposed/<id>.md` with a redaction log
+
+An admin reviews the proposed lesson, edits if needed, approves (move to `g2p-wiki/lessons/`) or rejects.
+
+The advisor reads `g2p-wiki/lessons/` alongside the wiki when answering future questions — past lessons inform future advice.
+
+**Cross-session pattern analysis** (e.g., "five customers asked about MOSIP integration → improve the playbook") is **deferred** until enough sessions exist to make patterns meaningful.
+
+## Tech stack
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Web app | Next.js 14+ (App Router), TypeScript | Same as v1 |
+| LLM | OpenAI API (ChatGPT) | Same as v1; existing API subscription |
+| Database | Postgres | No pgvector — embedding pipeline removed entirely |
+| Auth | Keycloak | Reuse the v1 integration pattern |
+| Build executor | Per-project shell on the AWS host, run as non-root user | Adapted from v1 |
+| Sandbox runtime | Docker Compose per project | New in v2 |
+| Wiki access | Filesystem read of `g2p-wiki/` repo (cloned/pulled on the host) | New in v2; replaces RAG |
+
+## What's deferred
+
+Explicit non-goals for v2.0, to be revisited later:
+
+- **Phases 3, 4, 5** (Sandbox/Pilot/Full Rollout) — guidance only in v2.0; full execution support in v2.1+
+- **Image push to Docker Hub** during iteration — defer credentials handling; tarball handover only
+- **Git push to implementer's repo** during handover — tarball download only in v2.0
+- **Cross-session pattern analysis** — needs scale of accumulated sessions
+- **Per-project containers (vs same-host workspaces)** — same-host with per-project dirs and quotas in v2.0
+- **Multi-tenant** — single-tenant deployment first
+- **Real-time multi-user collaboration on a project** — single user per project initially
+- **Mobile UI** — desktop-first
+- **Voice / image input** — not in v2.0
+
+## Open design questions
+
+These are still being discussed. Captured here to avoid losing them; not yet decided.
+
+1. **Workspace lifecycle.** When does an inactive project's workspace get cleaned up? Current default proposal: 60 days idle → archive workspace as tarball, delete from disk; user can request restore.
+2. **"I'm satisfied" criteria.** What checks should the advisor run automatically before offering handover? E.g., all Discovery items answered, build succeeded, sandbox running, at least one user interaction recorded.
+3. **Fresh restart during iteration.** Support "actually let's start over" as a workspace wipe + regeneration.
+4. **Sandbox auth model.** The implementer's sandbox has its own Keycloak realm with its own users. Advisor seeds it with a default admin (`admin@local`, generated password). User logs in via that.
+5. **First milestone scope.** v2.0 = Chat mode + Project mode covering Phases 1 and 2 (with handover at end of Phase 2). Phases 3+ deferred. Confirmed.
+
+## Build sequence (when implementation starts)
+
+Roughly the order in which components should be built:
+
+1. **Scaffold** — Next.js app, Postgres schema migrations, Keycloak integration (port pattern from v1)
+2. **Wiki reader** — module that reads `g2p-wiki/` from disk, exposes pages by slug, provides full-text search
+3. **OpenAI client + prompt builder** — system-prompt assembly with CLAUDE.md, mode/phase context, working_case
+4. **Chat mode UI** — single-thread chat, wiki-grounded answers, citations
+5. **Project schema and CRUD** — projects, sessions, messages, working_case
+6. **Project mode UI** — sidebar, project switcher, phase strip, chat thread per project
+7. **Phase 1 walkthrough** — Discovery item flow, working_case writes, gap analysis, Requirements Report
+8. **Workspace executor** — file ops, git ops, shell commands, log streaming
+9. **Phase 2 generation** — code generation, build, diff approval gates
+10. **Sandbox runner** — docker-compose per project, port allocation, reverse proxy
+11. **Iteration loop** — propose / apply / build / deploy / feedback cycle
+12. **Handover** — tarball packaging and download
+13. **Lesson proposer** — session digest, PII scrub, write to `g2p-wiki/lessons/proposed/`
+
+A working v2.0 ships when steps 1–12 are done. Step 13 can land in v2.0 or v2.1 depending on appetite.
+
+## Status
+
+**v0.1 in progress.** Chat mode and Project mode (Phase 1 walkthrough) implemented; Phases 2–5 stubbed in the UI. Mock auth (Keycloak deferred).
+
+---
+
+# Running v0.1
+
+## Prerequisites
+
+- Node.js 20+
+- Docker (for the local Postgres)
+- A checkout of [`g2p-wiki`](../g2p-wiki) at `../g2p-wiki` relative to this repo (or set `WIKI_PATH`). The wiki must have been ingested at least once (`npm run ingest:gitbook` in `g2p-wiki/tools`) so the playbook page is available under `raw/gitbook/`.
+- An OpenAI API key.
+
+## First-time setup
+
+```bash
+cd /Users/puneet/Documents/OpenG2P/repos/g2p-advisor-v2
+
+cp .env.example .env
+# Edit .env — set OPENAI_API_KEY at minimum.
+
+npm install
+npm run db:up           # starts Postgres in Docker
+npm run migrate         # applies migrations/0001_init.sql
+```
+
+## Running
+
+```bash
+npm run dev
+```
+
+Open http://localhost:3000.
+
+You'll land on `/projects` (Project mode by default). Toggle to Chat mode via the top-right control.
+
+## What works in v0.1
+
+- **Chat mode** (`/chat`): single-thread chat per user, grounded in the wiki (CLAUDE.md + index inline; the model navigates and answers). SSE streaming.
+- **Project mode** (`/projects` and `/projects/<id>`):
+  - Create / list / select projects
+  - Phase strip showing current phase
+  - **Phase 1 walkthrough** (Requirements Analysis): the advisor walks Discovery items from the playbook, captures answers via structured tags emitted in the LLM stream, displays the working_case live in the right-hand panel
+  - Working case persists to Postgres
+  - On phase completion the advisor advances `current_phase` to 2
+
+## What's stubbed
+
+- Phases 2–5 walkthroughs — the UI shows a "coming soon" panel. The Phase 2 generation/build/sandbox flow is the next major piece of work.
+- Authentication — mock user from `MOCK_USER_*` env vars. Keycloak integration is the next step before any multi-user deployment.
+- Lesson-feedback into the wiki — sessions don't yet emit a digest.
+- PII scrubber — not needed until lesson-feedback lands.
+
+## TODOs (known architectural shortcuts to address soon)
+
+### 1. Wiki access is bypassed — replace with a typed `WikiClient` + tool-calling
+
+The advisor currently does NOT use most of the wiki content at runtime. Specifically:
+
+- **Chat mode** — passes only `g2p-wiki/CLAUDE.md` + `g2p-wiki/wiki/index.md` (the schema + the auto-generated table of contents) into the system prompt. It never reads the bodies of `wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, or `wiki/comparisons/`. So when the model answers a specific question, it's drawing on the index summary lines + its training data, not on actual wiki page content. Plausible-sounding answers can be confidently wrong on detail (observed: "OpenG2P primarily focuses on the registry aspect" — wrong, OpenG2P has multiple modules).
+- **Project mode (Phase 1 walkthrough)** — reads the Registry playbook directly from `g2p-wiki/raw/gitbook/.../use-case-implementation.md` (the gitbook mirror), not via the wiki layer. Also passes `CLAUDE.md` + index for off-topic grounding (added 2026-05-03), but same drilling limitation: the model sees the index, not page bodies.
+
+**The fix — `WikiClient` abstraction with OpenAI function calling:**
+
+Add a typed wiki access layer (`src/lib/wiki/client.ts`) with methods like:
+
+```ts
+interface WikiClient {
+  getPlaybook(product: "registry"): Promise<PhaseSpec[]>;
+  getPage(slug: string): Promise<WikiPage | null>;
+  search(query: string, limit?: number): Promise<WikiPage[]>;
+  listByType(type: PageType): Promise<WikiPageRef[]>;
+  getRelatedTo(slug: string): Promise<WikiPage[]>;
+}
+```
+
+Expose these as OpenAI tools to both Chat-mode and Project-mode handlers:
+
+- `wiki_get_page(slug)` — fetch full content of a wiki page
+- `wiki_search(query)` — full-text search across pages
+- `wiki_list_by_type(type)` — list pages of a given type
+
+Model flow becomes the Karpathy-style query workflow: read index → pick candidate pages → call `wiki_get_page` for each → synthesise an answer with grounded citations. Adds a turn-loop in the handler (well-trodden pattern with OpenAI function calling).
+
+**Wiki-side companion change:** mirror playbook source pages verbatim into `wiki/playbooks/` instead of letting the synthesis pass collapse their structure. Then `WikiClient.getPlaybook` reads from `wiki/playbooks/` and the advisor never needs to know `raw/` exists.
+
+**Estimated effort:** ~1 day (≈300 lines across ~5 files in this repo + a small `mirror:playbooks` step in the wiki repo).
+
+### 2. Validate "volunteered info" capture
+
+The Phase 1 prompt now explicitly tells the model to scan user messages for facts that map to Discovery items even when the corresponding question hasn't been asked yet (e.g., "I'm from the Ministry of Health" → records `implementing_organisation`). Worth confirming this works reliably across a few real conversations.
+
+### 3. Citations in Chat-mode answers
+
+Once the `WikiClient` lands and Chat-mode answers are grounded, surface citations as both:
+- `[[wiki-link]]` (internal navigation slug)
+- A clickable `https://docs.openg2p.org/...` link
+
+The chat system prompt already requests this, but without page-body grounding the model rarely produces useful citations.
+
+## Tech stack (v0.1)
+
+- Next.js 14 (App Router) + TypeScript
+- Tailwind CSS with OpenG2P brand colours and Roboto / Roboto Slab fonts (per [`branding/guidelines.txt`](../branding/guidelines.txt))
+- Postgres (via `pg`)
+- OpenAI SDK
+- SSE streaming for chat / phase walkthrough
+- Wiki: read directly from filesystem (no embedding, no RAG)
+
+## Project layout
+
+```
+g2p-advisor-v2/
+├── README.md
+├── package.json
+├── tsconfig.json
+├── next.config.ts
+├── tailwind.config.ts
+├── postcss.config.mjs
+├── .env.example
+├── public/
+│   └── logos/                  # OpenG2P horizontal & vertical logos (SVG)
+├── docker/
+│   └── docker-compose.yml      # Postgres for local dev
+├── migrations/
+│   └── 0001_init.sql           # users, projects, project_messages, chat_messages, phase_reports
+├── scripts/
+│   └── migrate.ts              # idempotent migration runner
+└── src/
+    ├── app/
+    │   ├── layout.tsx
+    │   ├── globals.css         # Tailwind + brand variables
+    │   ├── page.tsx            # → redirect to /projects
+    │   ├── chat/page.tsx       # Chat mode
+    │   ├── projects/
+    │   │   ├── page.tsx        # Project list (sidebar + empty state)
+    │   │   └── [id]/
+    │   │       ├── page.tsx    # Project view
+    │   │       └── ProjectView.tsx
+    │   └── api/
+    │       ├── projects/
+    │       │   ├── route.ts    # GET list, POST create
+    │       │   └── [id]/
+    │       │       ├── route.ts          # GET, DELETE
+    │       │       └── messages/route.ts # GET history, POST (SSE streaming)
+    │       └── chat/route.ts             # GET history, POST (SSE streaming)
+    ├── components/
+    │   ├── Logo.tsx
+    │   ├── Header.tsx
+    │   ├── ModeToggle.tsx
+    │   ├── ProjectSidebar.tsx
+    │   ├── PhaseStrip.tsx
+    │   ├── ChatBox.tsx          # generic streaming chat (used by both modes)
+    │   └── WorkingCasePanel.tsx
+    └── lib/
+        ├── db.ts                # pg pool
+        ├── auth.ts              # mock auth
+        ├── openai.ts            # OpenAI client
+        ├── types.ts             # shared DTOs + StreamChunk
+        ├── wiki/
+        │   ├── reader.ts        # filesystem reader for g2p-wiki
+        │   └── playbook.ts      # parse playbook → Discovery items
+        ├── prompts/
+        │   ├── chat.ts          # chat-mode system prompt
+        │   └── phase1.ts        # phase 1 walkthrough system prompt
+        └── services/
+            ├── projects.ts
+            ├── messages.ts
+            └── phase1.ts        # phase 1 SSE turn orchestration
+```
