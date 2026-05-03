@@ -330,6 +330,66 @@ Once the `WikiClient` lands and Chat-mode answers are grounded, surface citation
 
 The chat system prompt already requests this, but without page-body grounding the model rarely produces useful citations.
 
+### 4. Sessions + gap detection + feedback loop into the wiki
+
+**Current state:** the advisor stores every chat message and every captured Discovery fact, but does NOT have:
+- A **session** concept (all messages for a project are one flat thread; no notion of "this implementer worked on this from time X to Y").
+- **Gap detection** — when the LLM can't find something in the wiki, it improvises and nothing is logged.
+- **Feedback loop into the wiki** — the wiki receives no signal from advisor sessions; lessons don't accumulate.
+
+This is the second-biggest unmet design intent after the wiki bypass (TODO #1).
+
+**Target architecture:**
+
+```
+RUNTIME → DIGEST → PROPOSAL → ADMIN REVIEW → WIKI
+```
+
+1. **Runtime capture:** every advisor message tagged with a `session_id` (auto-opened on first message, auto-closed after idle); every detected gap written to a `wiki_gaps` table.
+2. **Session-end digest:** an LLM pass produces a summary of what was discussed, plus extraction of any gaps the active mechanism missed.
+3. **PII scrub:** Presidio + LLM scrub — country-specific names, org names, emails, IPs, project codenames removed/generalised.
+4. **Proposal:** scrubbed digest lands in `g2p-wiki/lessons/proposed/`; gap entries land in `g2p-wiki/wiki/research-queue.md` (which already exists from earlier wiki-side work).
+5. **Admin review:** approved lessons move to `g2p-wiki/lessons/`; gaps stay in research-queue with status updates.
+6. **Next ingest** picks up `lessons/` and the advisor reads them alongside the wiki — past sessions inform future advice.
+
+**Gap detection — two complementary mechanisms:**
+
+- **Active:** the LLM emits a fenced `g2p-advisor:wiki_gap` tag during conversation when it notices a missing topic. Same pattern as `g2p-advisor:record`.
+  ```
+  ```g2p-advisor:wiki_gap
+  {
+    "topic": "Fayda national ID integration",
+    "user_question": "How do we authenticate field agents using Fayda?",
+    "what_wiki_says": "Generic OIDC pattern via eSignet; no Fayda-specific guidance.",
+    "what_would_help": "Country-specific MOSIP/Fayda integration guide."
+  }
+  ```
+  ```
+- **Passive:** session-end LLM pass extracts gaps the active mechanism missed (often the model only realises in retrospect).
+
+Both flow into the same `wiki_gaps` table.
+
+**Build order (in rough priority):**
+
+| # | What | Effort |
+|---|---|---|
+| 4.1 | Add `sessions` table; tag each message with `session_id`; auto-open on first message, auto-close after N hours idle | ~50 lines + migration |
+| 4.2 | Add `wiki_gaps` table (project_id, session_id, topic, user_question, what_wiki_says, what_would_help, source `active`/`passive`, status, created_at) | ~30 lines + migration |
+| 4.3 | Add `g2p-advisor:wiki_gap` tag to Phase 1 and Chat-mode prompts; server-side parse + write | ~40 lines |
+| 4.4 | UI: small "knowledge gaps" panel in project view (collapsible) — implementer sees what's been logged | ~80 lines |
+| 4.5 | Session-end digest: LLM pass produces summary + missed-gap extraction; lands in `session_digests` table | ~120 lines |
+| 4.6 | PII scrub pipeline: Presidio + LLM scrub; produces a "safe digest" | ~100 lines + Presidio dep |
+| 4.7 | Promotion to wiki: scheduled job writes scrubbed digests to `g2p-wiki/lessons/proposed/` and gap entries to `g2p-wiki/wiki/research-queue.md`; admin reviews via git PR | ~80 lines |
+
+Steps 4.1–4.3 are the runtime capture layer (advisor-side only). Steps 4.5–4.7 are the feedback-to-wiki layer.
+
+**Recommended sequencing:** ship 4.1–4.3 first. That captures sessions structurally and starts logging gaps — high signal value on its own, since you'll see what the wiki actually misses. Validate over a few real conversations before investing in the digest + scrub pipeline (4.5–4.7).
+
+**Open design decisions to settle before building:**
+
+1. **Session boundary policy.** What auto-closes a session? Default proposal: idle for 4 hours, plus an explicit "End session" button. Plus: implicit close on project unmount or explicit project close.
+2. **Gap UI placement.** Silent log only? Inline "logged a gap" toast when one fires? Persistent collapsible panel listing all gaps for the project? Default proposal: small toast on fire + collapsible side panel for the cumulative list.
+
 ## Tech stack (v0.1)
 
 - Next.js 14 (App Router) + TypeScript

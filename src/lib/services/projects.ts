@@ -32,7 +32,24 @@ export async function createProject(userId: string, name: string): Promise<Proje
   return row;
 }
 
+/**
+ * Permanently delete a project and everything attached to it.
+ *
+ * DB cleanup: ON DELETE CASCADE on `project_messages.project_id` and
+ * `phase_reports.project_id` (see migrations/0001_init.sql) means a single
+ * DELETE on the projects row removes:
+ *   - the project row (including its `working_case` JSONB)
+ *   - all chat messages for that project
+ *   - all phase reports for that project
+ *
+ * On-disk cleanup: v0.1 has no per-project files. When Phase 2 lands and
+ * creates per-project workspace dirs (cloned repos, build artifacts, sandbox
+ * docker volumes), those tear-downs go HERE before the DB delete.
+ */
 export async function deleteProject(userId: string, projectId: string): Promise<void> {
+  // TODO (Phase 2): tear down per-project workspace dir + sandbox stack
+  // BEFORE deleting the DB row. Order matters — if the workspace removal
+  // fails, we want the row to stay so a retry is possible.
   await query(`DELETE FROM projects WHERE user_id = $1 AND id = $2`, [userId, projectId]);
 }
 

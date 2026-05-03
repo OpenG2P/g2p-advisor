@@ -128,6 +128,22 @@ export async function streamPhase1Turn(args: {
         // Once the response is complete, parse out the structured tags and
         // apply side effects + emit corresponding SSE events.
         const tags = extractTags(fullText);
+
+        // Log what we extracted (or didn't) so prompt-following bugs are
+        // diagnosable. Without this, "the panel didn't update" is opaque.
+        if (tags.recorded.length === 0 && tags.phaseComplete === null) {
+          console.warn(
+            `[phase1] no tags extracted from assistant response for project ${projectId}. ` +
+              `LLM may have acknowledged in prose without emitting g2p-advisor:record. ` +
+              `Response preview: ${fullText.slice(0, 200)}`,
+          );
+        } else {
+          console.log(
+            `[phase1] extracted ${tags.recorded.length} record(s) and ${tags.phaseComplete !== null ? 1 : 0} phase_complete for project ${projectId}: ` +
+              `${tags.recorded.map((r) => `${r.id}=${JSON.stringify(r.value)}`).join(", ")}`,
+          );
+        }
+
         for (const r of tags.recorded) {
           await setWorkingCaseValue(userId, projectId, r.id, r.value);
           send({ type: "working_case_update", key: r.id, value: r.value });
