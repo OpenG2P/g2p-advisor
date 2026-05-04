@@ -45,6 +45,15 @@ export interface SearchHit extends WikiPageRef {
   excerpt: string;
 }
 
+export interface GrepHit {
+  /** Path relative to the wiki repo root (e.g. "wiki/concepts/foo.md" or "raw/gitbook/bar.md"). */
+  path: string;
+  /** Line number (1-based) of the match. */
+  line: number;
+  /** The matched line plus a few lines of context, joined with newlines. */
+  snippet: string;
+}
+
 export interface WikiClient {
   /** Returns the playbook page text + frontmatter for a given product. */
   getPlaybook(product: string): Promise<WikiPage | null>;
@@ -63,6 +72,18 @@ export interface WikiClient {
 
   /** Top-level navigation files: CLAUDE.md schema and wiki/index.md catalog. */
   getContextBundle(): Promise<{ claudeMd: string; index: string }>;
+
+  /**
+   * Regex grep across markdown files. By default scans both wiki/ and raw/.
+   * `pathPrefix` (e.g. "raw/gitbook" or "wiki/concepts") narrows the scan.
+   */
+  grep(pattern: string, opts?: { pathPrefix?: string; maxHits?: number; contextLines?: number }): Promise<GrepHit[]>;
+
+  /**
+   * Read a file from raw/ by relative path (e.g. "gitbook/products/registry/registry/use-case-implementation.md").
+   * Path-traversal protected — only files under raw/ are accessible. Returns null if not found.
+   */
+  readRaw(relPath: string): Promise<{ path: string; body: string } | null>;
 }
 
 // --- FilesystemWikiClient ---------------------------------------------------
@@ -185,8 +206,19 @@ class FilesystemWikiClient implements WikiClient {
         if (titleLower.includes(t)) score += 5;
       }
       if (score > 0) {
-        const start = bestExcerptStart >= 0 ? Math.max(0, bestExcerptStart - 60) : 0;
-        const excerpt = page.body.slice(start, start + 220).replace(/\s+/g, " ").trim();
+        // Excerpt = ~600 chars centred on the best hit, snapped to the nearest
+        // paragraph boundary so the model sees a coherent block instead of a
+        // sentence cut mid-word.
+        const center = bestExcerptStart >= 0 ? bestExcerptStart : 0;
+        const rawStart = Math.max(0, center - 200);
+        const rawEnd = Math.min(page.body.length, center + 400);
+        // Snap start back to the previous double newline (paragraph break) if any.
+        const prevBreak = page.body.lastIndexOf("\n\n", rawStart);
+        const start = prevBreak >= 0 && rawStart - prevBreak < 200 ? prevBreak + 2 : rawStart;
+        // Snap end forward to the next double newline.
+        const nextBreak = page.body.indexOf("\n\n", rawEnd);
+        const end = nextBreak >= 0 && nextBreak - rawEnd < 200 ? nextBreak : rawEnd;
+        const excerpt = page.body.slice(start, end).trim();
         hits.push({
           slug: page.slug,
           type: page.type,
@@ -229,6 +261,84 @@ class FilesystemWikiClient implements WikiClient {
     const claudeMd = await readFile(wikiPath("CLAUDE.md"), "utf8").catch(() => "");
     const index = await readFile(wikiPath("wiki", "index.md"), "utf8").catch(() => "");
     return { claudeMd, index };
+  }
+
+  async grep(
+    pattern: string,
+    opts?: { pathPrefix?: string; maxHits?: number; contextLines?: number },
+  ): Promise<GrepHit[]> {
+    const maxHits = Math.max(1, Math.min(200, opts?.maxHits ?? 60));
+    const contextLines = Math.max(0, Math.min(5, opts?.contextLines ?? 2));
+    let regex: RegExp;
+    try {
+      regex = new RegExp(pattern, "im");
+    } catch (e) {
+      throw new Error(`invalid regex: ${(e as Error).message}`);
+    }
+    const repoRoot = wikiPath();
+    const wantedPrefix = opts?.pathPrefix?.replace(/\\/g, "/") ?? "";
+    const roots = wantedPrefix
+      ? [resolve(repoRoot, wantedPrefix)]
+      : [wikiPath("wiki"), wikiPath("raw")];
+    const hits: GrepHit[] = [];
+
+    async function walk(dir: string): Promise<void> {
+      if (hits.length >= maxHits) return;
+      let entries: string[];
+      try {
+        entries = await readdir(dir);
+      } catch {
+        return;
+      }
+      for (const name of entries) {
+        if (hits.length >= maxHits) return;
+        if (name.startsWith(".") || name === "node_modules") continue;
+        const full = join(dir, name);
+        let s;
+        try {
+          s = await stat(full);
+        } catch {
+          continue;
+        }
+        if (s.isDirectory()) {
+          await walk(full);
+          continue;
+        }
+        if (!name.endsWith(".md") && !name.endsWith(".yaml") && !name.endsWith(".yml")) continue;
+        let content: string;
+        try {
+          content = await readFile(full, "utf8");
+        } catch {
+          continue;
+        }
+        const lines = content.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          if (!regex.test(lines[i])) continue;
+          const start = Math.max(0, i - contextLines);
+          const end = Math.min(lines.length, i + contextLines + 1);
+          const snippet = lines.slice(start, end).join("\n");
+          const rel = full.startsWith(repoRoot) ? full.slice(repoRoot.length + 1) : full;
+          hits.push({ path: rel.replace(/\\/g, "/"), line: i + 1, snippet });
+          if (hits.length >= maxHits) return;
+        }
+      }
+    }
+
+    for (const root of roots) await walk(root);
+    return hits;
+  }
+
+  async readRaw(relPath: string): Promise<{ path: string; body: string } | null> {
+    // Allow callers to pass either "raw/foo/bar.md" or "foo/bar.md" — normalise.
+    const normalised = relPath.replace(/\\/g, "/").replace(/^\/+/, "").replace(/^raw\//, "");
+    if (normalised.includes("..")) return null;
+    const rawRoot = wikiPath("raw");
+    const abs = resolve(rawRoot, normalised);
+    // Path-traversal guard: resolved path must stay under rawRoot.
+    if (!abs.startsWith(rawRoot + "/") && abs !== rawRoot) return null;
+    const body = await readFile(abs, "utf8").catch(() => null);
+    if (body == null) return null;
+    return { path: `raw/${normalised}`, body };
   }
 }
 

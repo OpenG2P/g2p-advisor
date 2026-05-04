@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Paperclip } from "lucide-react";
@@ -33,6 +33,31 @@ interface DisplayMessage {
 }
 
 const TAG_STRIP_RE = /```g2p-advisor:(?:record|phase_complete)[\s\S]*?```/g;
+
+interface BubbleProps {
+  message: DisplayMessage;
+  bubbleClass: string;
+}
+
+/**
+ * Memoised bubble. Without this, every keystroke in the input box re-renders
+ * every bubble in the list and re-invokes ReactMarkdown on each — which makes
+ * typing feel laggy as message history grows.
+ */
+const MessageBubble = memo(function MessageBubble({ message, bubbleClass }: BubbleProps): JSX.Element {
+  const stripped = message.content.replace(TAG_STRIP_RE, "").trim();
+  return (
+    <div className={message.role === "user" ? "flex justify-end" : "flex justify-start"}>
+      <div className={`max-w-2xl rounded-lg px-4 py-2 ${bubbleClass}`}>
+        <div className="prose-chat">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            {stripped || (message.streaming ? "…" : "")}
+          </ReactMarkdown>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export function ChatBox({
   endpoint,
@@ -278,22 +303,15 @@ export function ChatBox({
           </div>
         ) : null}
         {messages.map((m, i) => (
-          <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
-            <div
-              className={`max-w-2xl rounded-lg px-4 py-2 ${
-                m.role === "user"
-                  ? accentClasses.bubble
-                  : "bg-white text-brand-black shadow-sm"
-              }`}
-            >
-              <div className="prose-chat">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {m.content.replace(TAG_STRIP_RE, "").trim() ||
-                    (m.streaming ? "…" : "")}
-                </ReactMarkdown>
-              </div>
-            </div>
-          </div>
+          <MessageBubble
+            key={i}
+            message={m}
+            bubbleClass={
+              m.role === "user"
+                ? accentClasses.bubble
+                : "bg-white text-brand-black shadow-sm"
+            }
+          />
         ))}
       </div>
       <div className="border-t border-brand-grey bg-white p-3">

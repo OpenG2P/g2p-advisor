@@ -25,7 +25,10 @@ import type {
 } from "openai/resources/chat/completions.mjs";
 import { getWikiClient, type PageType } from "../wiki/client";
 
-const MAX_ITERATIONS = 6;
+const MAX_ITERATIONS = 20;
+const PAGE_BODY_TRUNCATE = 30_000;
+const RAW_BODY_TRUNCATE = 30_000;
+const GREP_MAX_HITS = 60;
 
 export const WIKI_TOOLS: ChatCompletionTool[] = [
   {
@@ -66,7 +69,7 @@ export const WIKI_TOOLS: ChatCompletionTool[] = [
           },
           limit: {
             type: "number",
-            description: "Maximum number of hits to return. Default 10. Range 1-25.",
+            description: "Maximum number of hits to return. Default 15. Range 1-40.",
           },
         },
         required: ["query"],
@@ -90,6 +93,68 @@ export const WIKI_TOOLS: ChatCompletionTool[] = [
           },
         },
         required: ["type"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "wiki_grep",
+      description:
+        "Regex grep across all markdown/yaml files in BOTH wiki/ (synthesised pages) and raw/ (original Gitbook + " +
+        "repo content). Use this when wiki_search excerpts are too narrow or when you suspect the deepest detail " +
+        "lives in raw/ rather than the synthesised wiki pages. Returns matching lines with surrounding context. " +
+        "Pattern is a JS regex (case-insensitive by default). Optionally narrow scope with pathPrefix " +
+        "(e.g. 'raw/gitbook' or 'wiki/concepts').",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: {
+            type: "string",
+            description: "JavaScript regex pattern. Case-insensitive. Examples: 'metadata.driven', 'G2PRegister\\\\b'.",
+          },
+          pathPrefix: {
+            type: "string",
+            description:
+              "Optional path prefix to narrow the scan (e.g. 'raw/gitbook/products/registry', 'wiki/playbooks'). " +
+              "Default: scan both wiki/ and raw/.",
+          },
+          maxHits: {
+            type: "number",
+            description: "Cap results. Default 60. Range 1-200.",
+          },
+          contextLines: {
+            type: "number",
+            description: "Lines of surrounding context per hit. Default 2. Range 0-5.",
+          },
+        },
+        required: ["pattern"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "wiki_read_raw",
+      description:
+        "Read a file from the raw/ source mirror by relative path. Use this AFTER wiki_grep / wiki_search has " +
+        "pointed you at a specific raw file. The raw/ tree contains original Gitbook prose and openg2p repo " +
+        "READMEs/configs — typically more detail than synthesised wiki/ pages, but unstructured. " +
+        "Path is relative to raw/ (e.g. 'gitbook/products/registry/registry/use-case-implementation.md') or " +
+        "may include the leading 'raw/'. Returns null if not found.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description:
+              "Relative path under raw/. E.g. 'gitbook/products/registry/registry/use-case-implementation.md' " +
+              "or 'raw/repos/openg2p-registry/README.md'.",
+          },
+        },
+        required: ["path"],
         additionalProperties: false,
       },
     },
@@ -349,7 +414,10 @@ async function dispatchTool(
         return JSON.stringify({ found: false, slug });
       }
       // Truncate body to keep tool response from blowing context.
-      const body = page.body.length > 8000 ? `${page.body.slice(0, 8000)}\n\n…[truncated]` : page.body;
+      const body =
+        page.body.length > PAGE_BODY_TRUNCATE
+          ? `${page.body.slice(0, PAGE_BODY_TRUNCATE)}\n\n…[truncated]`
+          : page.body;
       return JSON.stringify({
         found: true,
         slug: page.slug,
@@ -362,8 +430,8 @@ async function dispatchTool(
 
     if (name === "wiki_search") {
       const query = String(parsed.query ?? "");
-      const rawLimit = typeof parsed.limit === "number" ? parsed.limit : 10;
-      const limit = Math.max(1, Math.min(25, rawLimit));
+      const rawLimit = typeof parsed.limit === "number" ? parsed.limit : 15;
+      const limit = Math.max(1, Math.min(40, rawLimit));
       const hits = await wiki.search(query, limit);
       return JSON.stringify({ query, limit, hits });
     }
@@ -376,6 +444,31 @@ async function dispatchTool(
       }
       const pages = await wiki.listByType(type);
       return JSON.stringify({ type, count: pages.length, pages });
+    }
+
+    if (name === "wiki_grep") {
+      const pattern = String(parsed.pattern ?? "");
+      if (!pattern) return JSON.stringify({ error: "pattern is required" });
+      const pathPrefix =
+        typeof parsed.pathPrefix === "string" ? parsed.pathPrefix : undefined;
+      const maxHits =
+        typeof parsed.maxHits === "number" ? parsed.maxHits : GREP_MAX_HITS;
+      const contextLines =
+        typeof parsed.contextLines === "number" ? parsed.contextLines : 2;
+      const hits = await wiki.grep(pattern, { pathPrefix, maxHits, contextLines });
+      return JSON.stringify({ pattern, pathPrefix, count: hits.length, hits });
+    }
+
+    if (name === "wiki_read_raw") {
+      const path = String(parsed.path ?? "");
+      if (!path) return JSON.stringify({ error: "path is required" });
+      const file = await wiki.readRaw(path);
+      if (!file) return JSON.stringify({ found: false, path });
+      const body =
+        file.body.length > RAW_BODY_TRUNCATE
+          ? `${file.body.slice(0, RAW_BODY_TRUNCATE)}\n\n…[truncated]`
+          : file.body;
+      return JSON.stringify({ found: true, path: file.path, body });
     }
 
     return JSON.stringify({ error: `unknown tool: ${name}` });
