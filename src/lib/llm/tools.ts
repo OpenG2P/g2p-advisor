@@ -108,6 +108,14 @@ export interface ToolCallObservation {
   resultPreview: string;
 }
 
+/** Side-effect callbacks for the project-mutation tools. When provided,
+ *  `record_discovery_answer` and `phase_complete` are added to the model's
+ *  tool list and dispatched to these callbacks. */
+export interface RecordingContext {
+  onRecord: (id: string, value: unknown) => Promise<void>;
+  onPhaseComplete: (phase: number) => Promise<void>;
+}
+
 export interface RunToolLoopArgs {
   client: OpenAI;
   model: string;
@@ -121,7 +129,60 @@ export interface RunToolLoopArgs {
   maxIterations?: number;
   /** OpenAI temperature. Defaults to 0.2. */
   temperature?: number;
+  /** When provided, exposes record_discovery_answer + phase_complete as tools
+   *  the model can call instead of emitting fenced text tags. */
+  recording?: RecordingContext;
 }
+
+const RECORDING_TOOLS: ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "record_discovery_answer",
+      description:
+        "Persist a Discovery item's answer into the project's working_case. Call this EVERY time the implementer " +
+        "answers a Discovery item (or volunteers a fact that maps to one). The runtime writes it to the database " +
+        "and updates the working_case panel in real time. There is NO other way to record an answer — saying 'I've " +
+        "noted that' in prose without calling this tool does NOTHING.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: {
+            type: "string",
+            description: "The exact Discovery item id from the playbook (e.g., 'country', 'implementing_organisation').",
+          },
+          value: {
+            description:
+              "The answer, JSON-typed to match the item's Type: string for text/prose; number for number; boolean " +
+              "for boolean; array for list; object for classification.",
+          },
+        },
+        required: ["id", "value"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "phase_complete",
+      description:
+        "Signal that all required Discovery items for the current phase are answered. The runtime advances the " +
+        "project to the next phase. Call this exactly ONCE, after recording the final required item.",
+      parameters: {
+        type: "object",
+        properties: {
+          phase: {
+            type: "number",
+            description: "The phase number that just completed (e.g., 1).",
+          },
+        },
+        required: ["phase"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
 
 export interface RunToolLoopResult {
   finalText: string;
@@ -140,6 +201,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
   const maxIters = args.maxIterations ?? MAX_ITERATIONS;
   const temperature = args.temperature ?? 0.2;
   const observed: ToolCallObservation[] = [];
+  const tools = args.recording ? [...WIKI_TOOLS, ...RECORDING_TOOLS] : WIKI_TOOLS;
 
   let finalText = "";
   let iterations = 0;
@@ -150,7 +212,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
     const stream = await args.client.chat.completions.create({
       model: args.model,
       messages,
-      tools: WIKI_TOOLS,
+      tools,
       tool_choice: "auto",
       stream: true,
       temperature,
@@ -204,7 +266,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
 
     // Execute each tool and append its result as a tool message.
     for (const t of toolAccum) {
-      const result = await dispatchTool(t.name, t.arguments);
+      const result = await dispatchTool(t.name, t.arguments, args.recording);
       const preview = result.length > 200 ? `${result.slice(0, 200)}…` : result;
       const obs: ToolCallObservation = {
         name: t.name,
@@ -243,7 +305,11 @@ function safeParse(json: string): unknown {
  * Dispatch a tool call to the WikiClient. Returns the result as a JSON string
  * (which is what OpenAI expects in the tool message content).
  */
-async function dispatchTool(name: string, argsJson: string): Promise<string> {
+async function dispatchTool(
+  name: string,
+  argsJson: string,
+  recording?: RecordingContext,
+): Promise<string> {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(argsJson);
@@ -254,6 +320,28 @@ async function dispatchTool(name: string, argsJson: string): Promise<string> {
   const wiki = getWikiClient();
 
   try {
+    if (name === "record_discovery_answer") {
+      if (!recording) {
+        return JSON.stringify({ error: "recording is not enabled in this context" });
+      }
+      const id = String(parsed.id ?? "");
+      if (!id) return JSON.stringify({ error: "id is required" });
+      await recording.onRecord(id, parsed.value);
+      return JSON.stringify({ ok: true, recorded: { id, value: parsed.value } });
+    }
+
+    if (name === "phase_complete") {
+      if (!recording) {
+        return JSON.stringify({ error: "recording is not enabled in this context" });
+      }
+      const phase = typeof parsed.phase === "number" ? parsed.phase : Number(parsed.phase);
+      if (!Number.isFinite(phase)) {
+        return JSON.stringify({ error: "phase must be a number" });
+      }
+      await recording.onPhaseComplete(phase);
+      return JSON.stringify({ ok: true, phaseCompleted: phase });
+    }
+
     if (name === "wiki_get_page") {
       const slug = String(parsed.slug ?? "");
       const page = await wiki.getPage(slug);

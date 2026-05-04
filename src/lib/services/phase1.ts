@@ -133,6 +133,9 @@ export async function streamPhase1Turn(args: {
       };
 
       let finalText = "";
+      // Track tool-call recordings so we can detect dupes vs. fallback tags.
+      const recordedKeys = new Set<string>();
+      let phaseCompletedViaTool: number | null = null;
 
       try {
         const result = await runToolLoop({
@@ -149,34 +152,47 @@ export async function streamPhase1Turn(args: {
               `[phase1] tool_call ${obs.name} args=${JSON.stringify(obs.arguments)} for project ${projectId}`,
             );
           },
+          recording: {
+            onRecord: async (id, value) => {
+              await setWorkingCaseValue(userId, projectId, id, value);
+              recordedKeys.add(id);
+              send({ type: "working_case_update", key: id, value });
+            },
+            onPhaseComplete: async (phase) => {
+              await setProjectPhase(userId, projectId, phase + 1);
+              phaseCompletedViaTool = phase;
+              send({ type: "phase_complete", phase });
+            },
+          },
         });
-        // result.finalText already includes the streamed content; finalText
-        // accumulator above is what we'll parse tags from.
 
+        // Fallback: if the model reverted to old-style fenced text tags, still
+        // honour them. This shouldn't normally fire now that recording is a
+        // real tool, but it's cheap insurance.
         const tags = extractTags(finalText);
+        for (const r of tags.recorded) {
+          if (recordedKeys.has(r.id)) continue;
+          await setWorkingCaseValue(userId, projectId, r.id, r.value);
+          recordedKeys.add(r.id);
+          send({ type: "working_case_update", key: r.id, value: r.value });
+        }
+        if (tags.phaseComplete !== null && phaseCompletedViaTool === null) {
+          await setProjectPhase(userId, projectId, tags.phaseComplete + 1);
+          send({ type: "phase_complete", phase: tags.phaseComplete });
+        }
 
-        if (tags.recorded.length === 0 && tags.phaseComplete === null) {
+        if (recordedKeys.size === 0 && phaseCompletedViaTool === null && tags.recorded.length === 0 && tags.phaseComplete === null) {
           console.warn(
-            `[phase1] no tags extracted for project ${projectId}. ` +
-              `LLM may have acknowledged in prose without emitting g2p-advisor:record. ` +
+            `[phase1] no records emitted for project ${projectId}. ` +
+              `LLM acknowledged in prose without calling record_discovery_answer. ` +
               `Response preview: ${finalText.slice(0, 200)}`,
           );
         } else {
           console.log(
-            `[phase1] extracted ${tags.recorded.length} record(s) and ${tags.phaseComplete !== null ? 1 : 0} phase_complete for project ${projectId}: ` +
-              `${tags.recorded.map((r) => `${r.id}=${JSON.stringify(r.value)}`).join(", ")}`,
+            `[phase1] recorded ${recordedKeys.size} item(s) via tool calls + ${tags.recorded.filter((r) => !recordedKeys.has(r.id)).length} via fallback tags for project ${projectId}`,
           );
         }
         console.log(`[phase1] tool-loop iterations=${result.iterations} tool_calls=${result.toolCalls.length}`);
-
-        for (const r of tags.recorded) {
-          await setWorkingCaseValue(userId, projectId, r.id, r.value);
-          send({ type: "working_case_update", key: r.id, value: r.value });
-        }
-        if (tags.phaseComplete !== null) {
-          await setProjectPhase(userId, projectId, tags.phaseComplete + 1);
-          send({ type: "phase_complete", phase: tags.phaseComplete });
-        }
 
         await appendProjectMessage(projectId, "assistant", stripTags(finalText));
 

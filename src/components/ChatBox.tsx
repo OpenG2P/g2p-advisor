@@ -49,11 +49,12 @@ export function ChatBox({
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  // Tracks the endpoint we've already fired kickoff for. Guards against
-  // React 18 Strict Mode double-invocation of the mount effect (which would
-  // otherwise post two kickoff turns and concatenate two welcome streams
-  // into the same placeholder bubble).
-  const kickoffEndpointRef = useRef<string | null>(null);
+  // Tracks the endpoint we've already initialised for. Guards against React
+  // 18 Strict Mode double-invocation of the mount effect: without this, the
+  // second mount's setMessages(initial) wipes out the placeholder that the
+  // first mount's kickoff inserted, and all subsequent streamed deltas have
+  // no assistant bubble to write into → welcome silently disappears.
+  const initEndpointRef = useRef<string | null>(null);
   const accentClasses = {
     yellow: {
       bubble: "bg-brand-yellow text-brand-black",
@@ -68,6 +69,8 @@ export function ChatBox({
   // Load history on mount / when endpoint changes; if empty and kickoffOnEmpty,
   // fire the kickoff turn so the user sees an opening welcome.
   useEffect(() => {
+    if (initEndpointRef.current === endpoint) return;
+    initEndpointRef.current = endpoint;
     void (async () => {
       const res = await fetch(endpoint);
       const data = (await res.json()) as { messages: MessageDTO[] };
@@ -76,12 +79,7 @@ export function ChatBox({
         content: m.content,
       }));
       setMessages(initial);
-      if (
-        kickoffOnEmpty &&
-        initial.length === 0 &&
-        kickoffEndpointRef.current !== endpoint
-      ) {
-        kickoffEndpointRef.current = endpoint;
+      if (kickoffOnEmpty && initial.length === 0) {
         void sendKickoff();
       }
     })();

@@ -44,6 +44,14 @@ h6 {
 .prose-chat {
   @apply prose prose-sm max-w-none text-brand-black;
 }
+/* Strip the leading/trailing margin that `prose` puts on wrapping <p>/<ul>/etc.
+   so short single-paragraph bubbles aren't padded by both bubble + paragraph. */
+.prose-chat > :first-child {
+  margin-top: 0;
+}
+.prose-chat > :last-child {
+  margin-bottom: 0;
+}
 .prose-chat code {
   @apply rounded bg-brand-grey-light px-1 py-0.5 text-[0.85em];
 }
