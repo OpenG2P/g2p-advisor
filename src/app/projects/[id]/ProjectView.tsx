@@ -69,10 +69,13 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
             <ChatBox
               endpoint={`/api/projects/${project.id}/messages`}
               placeholder="Answer the advisor's question, or ask a clarification…"
+              accent="yellow"
+              kickoffOnEmpty
               onWorkingCaseUpdate={(key, value) =>
                 setWorkingCase((prev) => ({ ...prev, [key]: value }))
               }
               onPhaseComplete={(p) => setPhase(p + 1)}
+              uploadEndpoint={`/api/projects/${project.id}/upload`}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">

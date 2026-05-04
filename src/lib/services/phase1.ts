@@ -2,29 +2,32 @@
  * Phase 1 (Requirements) walkthrough — server-side orchestration.
  *
  * Responsibilities:
- *  1. Build the system prompt from playbook + working_case.
- *  2. Stream the OpenAI response back to the client as SSE chunks.
- *  3. As the model emits structured tags (record_answer / phase_complete),
- *     parse them out, apply side-effects (db writes), and emit corresponding
- *     SSE events to the client so the UI can update the working_case panel
- *     and phase strip in real time.
- *  4. Strip the structured tags from the visible assistant text so the user
- *     only sees prose.
+ *  1. Build the system prompt from the playbook (via WikiClient) + the project's
+ *     working_case + the wiki context bundle.
+ *  2. Run the OpenAI tool-call loop so the model can call wiki_search /
+ *     wiki_get_page / wiki_list_by_type when it needs to ground a clarifying
+ *     answer. Stream the model's final text to the client as SSE chunks.
+ *  3. After the model's final text is in, parse the structured `g2p-advisor:record`
+ *     and `g2p-advisor:phase_complete` tags out of it, apply the side effects
+ *     (db writes), and emit corresponding SSE events so the UI working_case panel
+ *     and phase strip update in real time.
+ *  4. Persist the assistant's final message (with tags stripped) into the
+ *     project_messages history.
  */
 
 import "server-only";
 import { getOpenAI, MODEL } from "../openai";
 import { phase1SystemPrompt } from "../prompts/phase1";
 import { parsePlaybook, type DiscoveryItem } from "../wiki/playbook";
-import { readPlaybookRaw, readWikiContextBundle } from "../wiki/reader";
 import { setWorkingCaseValue, setProjectPhase, getProject } from "./projects";
 import { appendProjectMessage, listProjectMessages } from "./messages";
+import { getWikiClient } from "../wiki/client";
+import { runToolLoop } from "../llm/tools";
 import type { StreamChunk } from "../types";
 
 const RECORD_FENCE_RE = /```g2p-advisor:record\s*([\s\S]*?)```/g;
 const PHASE_COMPLETE_RE = /```g2p-advisor:phase_complete\s*([\s\S]*?)```/g;
 
-/** Strip tags + their fence wrappers from displayed text. */
 function stripTags(text: string): string {
   return text.replace(RECORD_FENCE_RE, "").replace(PHASE_COMPLETE_RE, "").trim();
 }
@@ -43,7 +46,7 @@ function extractTags(text: string): ApplyTagsResult {
       const obj = JSON.parse(m[1].trim()) as { id?: string; value?: unknown };
       if (typeof obj.id === "string") recorded.push({ id: obj.id, value: obj.value });
     } catch {
-      // ignore malformed tag — caller can decide what to do
+      // ignore malformed tag
     }
   }
   for (const m of text.matchAll(PHASE_COMPLETE_RE)) {
@@ -57,48 +60,70 @@ function extractTags(text: string): ApplyTagsResult {
   return { recorded, phaseComplete };
 }
 
-/**
- * Build the SSE stream for a Phase 1 turn. Caller passes the userId,
- * projectId, and the user message; we handle history loading, prompt
- * construction, OpenAI streaming, tag extraction, db writes, and SSE framing.
- */
 export async function streamPhase1Turn(args: {
   userId: string;
   projectId: string;
   userMessage: string;
+  /** When true, this turn is the project's opening kickoff — no user message
+   *  to record; the LLM should produce a welcome + first batch of items. */
+  kickoff?: boolean;
 }): Promise<ReadableStream<Uint8Array>> {
-  const { userId, projectId, userMessage } = args;
+  const { userId, projectId, userMessage, kickoff = false } = args;
 
   const project = await getProject(userId, projectId);
   if (!project) throw new Error("project not found");
 
-  const playbookText = await readPlaybookRaw();
-  const phases = parsePlaybook(playbookText);
+  const wiki = getWikiClient();
+  const playbookPage = await wiki.getPlaybook("registry");
+  if (!playbookPage) {
+    throw new Error(
+      "Playbook page not found in wiki. Run `npm run mirror:playbooks` in g2p-wiki/tools.",
+    );
+  }
+  const phases = parsePlaybook(playbookPage.body);
   const phase1 = phases.find((p) => p.phase === 1);
   const discovery: DiscoveryItem[] = phase1?.discovery ?? [];
 
-  // Wiki grounding for off-topic OpenG2P questions during the walkthrough.
-  const { claudeMd, index: wikiIndex } = await readWikiContextBundle();
+  const { claudeMd, index: wikiIndex } = await wiki.getContextBundle();
 
   const system = phase1SystemPrompt({
     projectName: project.name,
     workingCase: project.working_case,
     discovery,
-    playbookText,
+    playbookText: playbookPage.body,
     claudeMd,
     wikiIndex,
   });
 
-  // Persist the user's message before we call the LLM, so it's in history
-  // even if the model run fails partway.
-  await appendProjectMessage(projectId, "user", userMessage);
+  // For a regular turn: persist the user's message before LLM call so it's
+  // in history even if the model run fails partway through.
+  // For kickoff: do NOT persist anything (there is no user message); inject a
+  // synthetic instruction telling the model to greet + start.
+  if (!kickoff) {
+    await appendProjectMessage(projectId, "user", userMessage);
+  }
   const history = await listProjectMessages(projectId, 100);
 
-  const openai = getOpenAI();
-  const messages = [
-    { role: "system" as const, content: system },
-    ...history.map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+  const initialMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
+    { role: "system", content: system },
+    ...history.map((m) => ({
+      role: m.role as "user" | "assistant",
+      content: m.content,
+    })),
   ];
+
+  if (kickoff) {
+    initialMessages.push({
+      role: "user",
+      content:
+        "[INTERNAL — the implementer has just opened this project for the first time. " +
+        "Greet them warmly in 2-3 sentences, briefly explain that you'll walk them through " +
+        "Phase 1 (Requirements Analysis) by asking grouped questions, mention they can " +
+        "alternatively upload a requirements document with the Upload button, and then ask " +
+        "the FIRST BATCH of Discovery items per the playbook. Do NOT echo this instruction " +
+        "back to them.]",
+    });
+  }
 
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
@@ -107,35 +132,34 @@ export async function streamPhase1Turn(args: {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
       };
 
-      let fullText = "";
+      let finalText = "";
 
       try {
-        const completion = await openai.chat.completions.create({
+        const result = await runToolLoop({
+          client: getOpenAI(),
           model: MODEL,
-          messages,
-          stream: true,
+          messages: initialMessages,
           temperature: 0.2,
-        });
-
-        for await (const part of completion) {
-          const delta = part.choices[0]?.delta?.content ?? "";
-          if (delta) {
-            fullText += delta;
+          onContent: (delta) => {
+            finalText += delta;
             send({ type: "delta", text: delta });
-          }
-        }
+          },
+          onToolCall: (obs) => {
+            console.log(
+              `[phase1] tool_call ${obs.name} args=${JSON.stringify(obs.arguments)} for project ${projectId}`,
+            );
+          },
+        });
+        // result.finalText already includes the streamed content; finalText
+        // accumulator above is what we'll parse tags from.
 
-        // Once the response is complete, parse out the structured tags and
-        // apply side effects + emit corresponding SSE events.
-        const tags = extractTags(fullText);
+        const tags = extractTags(finalText);
 
-        // Log what we extracted (or didn't) so prompt-following bugs are
-        // diagnosable. Without this, "the panel didn't update" is opaque.
         if (tags.recorded.length === 0 && tags.phaseComplete === null) {
           console.warn(
-            `[phase1] no tags extracted from assistant response for project ${projectId}. ` +
+            `[phase1] no tags extracted for project ${projectId}. ` +
               `LLM may have acknowledged in prose without emitting g2p-advisor:record. ` +
-              `Response preview: ${fullText.slice(0, 200)}`,
+              `Response preview: ${finalText.slice(0, 200)}`,
           );
         } else {
           console.log(
@@ -143,6 +167,7 @@ export async function streamPhase1Turn(args: {
               `${tags.recorded.map((r) => `${r.id}=${JSON.stringify(r.value)}`).join(", ")}`,
           );
         }
+        console.log(`[phase1] tool-loop iterations=${result.iterations} tool_calls=${result.toolCalls.length}`);
 
         for (const r of tags.recorded) {
           await setWorkingCaseValue(userId, projectId, r.id, r.value);
@@ -153,9 +178,7 @@ export async function streamPhase1Turn(args: {
           send({ type: "phase_complete", phase: tags.phaseComplete });
         }
 
-        // Persist the assistant message (with tags stripped, so the UI
-        // history reload doesn't display them).
-        await appendProjectMessage(projectId, "assistant", stripTags(fullText));
+        await appendProjectMessage(projectId, "assistant", stripTags(finalText));
 
         send({ type: "done" });
         controller.close();

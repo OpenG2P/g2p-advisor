@@ -27,9 +27,6 @@ export async function POST(
   const { id } = await params;
   const body = (await req.json()) as { content?: string };
   const content = (body.content ?? "").trim();
-  if (!content) {
-    return NextResponse.json({ error: "content is required" }, { status: 400 });
-  }
 
   const project = await getProject(user.id, id);
   if (!project) return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -42,10 +39,19 @@ export async function POST(
     );
   }
 
+  // Kickoff: empty body + no prior messages → produce welcome.
+  // Anything else with empty content → reject as invalid.
+  const { listProjectMessages } = await import("@/lib/services/messages");
+  const isKickoff = content === "" && (await listProjectMessages(id, 1)).length === 0;
+  if (!content && !isKickoff) {
+    return NextResponse.json({ error: "content is required" }, { status: 400 });
+  }
+
   const stream = await streamPhase1Turn({
     userId: user.id,
     projectId: id,
     userMessage: content,
+    kickoff: isKickoff,
   });
 
   return new Response(stream, {

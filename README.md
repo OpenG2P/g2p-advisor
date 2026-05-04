@@ -172,17 +172,33 @@ The advisor reads `g2p-wiki/lessons/` alongside the wiki when answering future q
 
 **Cross-session pattern analysis** (e.g., "five customers asked about MOSIP integration → improve the playbook") is **deferred** until enough sessions exist to make patterns meaningful.
 
+## Wiki access
+
+Both modes go through a typed `WikiClient` ([`src/lib/wiki/client.ts`](src/lib/wiki/client.ts)) that reads the `g2p-wiki` repo from disk. The advisor does NOT read `raw/` directly — the wiki is the single runtime source of truth.
+
+Three OpenAI **function-calling tools** are exposed to the LLM in both Chat and Project modes (declared in [`src/lib/llm/tools.ts`](src/lib/llm/tools.ts)):
+
+- `wiki_search(query, limit?)` — substring search across all wiki page bodies, ranked.
+- `wiki_get_page(slug)` — fetch a page's full body + frontmatter.
+- `wiki_list_by_type(type)` — enumerate pages of a given type (concepts, entities, etc.).
+
+A shared `runToolLoop()` helper handles the function-calling loop: model emits tool calls → server dispatches to `WikiClient` → results fed back into the conversation → model produces final streamed response. Tool calls are not surfaced to the user, only logged server-side. Cap at 6 iterations to bound runaway loops.
+
+**Playbooks are special.** Phase walkthrough pages (e.g., the Registry use-case-implementation guide) are deliberately structured (`#### item_id` + bulleted Discovery item fields). The standard source-synthesis pass collapses that structure into prose. So playbooks bypass synthesis: a `mirror:playbooks` step in the wiki tools copies them verbatim from `raw/gitbook/` into `wiki/playbooks/<slug>.md`, with frontmatter added. `WikiClient.getPlaybook("registry")` reads from there.
+
+**Phase 1 still uses tag-based recording.** The `g2p-advisor:record` and `g2p-advisor:phase_complete` fenced-JSON tags drive working_case writes and phase advancement. The wiki tools are *additive* for grounding clarifying questions — they don't replace the recording protocol.
+
 ## Tech stack
 
 | Layer | Choice | Notes |
 |---|---|---|
 | Web app | Next.js 14+ (App Router), TypeScript | Same as v1 |
-| LLM | OpenAI API (ChatGPT) | Same as v1; existing API subscription |
+| LLM | OpenAI API (ChatGPT) with function calling | Same as v1; tool loop is new in v2 |
 | Database | Postgres | No pgvector — embedding pipeline removed entirely |
-| Auth | Keycloak | Reuse the v1 integration pattern |
-| Build executor | Per-project shell on the AWS host, run as non-root user | Adapted from v1 |
-| Sandbox runtime | Docker Compose per project | New in v2 |
-| Wiki access | Filesystem read of `g2p-wiki/` repo (cloned/pulled on the host) | New in v2; replaces RAG |
+| Auth | Keycloak | Reuse the v1 integration pattern (deferred — mock auth in v0.1) |
+| Build executor | Per-project shell on the AWS host, run as non-root user | Adapted from v1 (Phase 2+, deferred) |
+| Sandbox runtime | Docker Compose per project | New in v2 (Phase 2+, deferred) |
+| Wiki access | Typed `WikiClient` over filesystem reads of `g2p-wiki/`; LLM accesses via function-calling tools | Replaces RAG entirely. See "Wiki access" above. |
 
 ## What's deferred
 
@@ -285,38 +301,9 @@ You'll land on `/projects` (Project mode by default). Toggle to Chat mode via th
 
 ## TODOs (known architectural shortcuts to address soon)
 
-### 1. Wiki access is bypassed — replace with a typed `WikiClient` + tool-calling
+### 1. ~~Wiki access is bypassed — replace with a typed `WikiClient` + tool-calling~~  ✅ DONE (2026-05-03)
 
-The advisor currently does NOT use most of the wiki content at runtime. Specifically:
-
-- **Chat mode** — passes only `g2p-wiki/CLAUDE.md` + `g2p-wiki/wiki/index.md` (the schema + the auto-generated table of contents) into the system prompt. It never reads the bodies of `wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, or `wiki/comparisons/`. So when the model answers a specific question, it's drawing on the index summary lines + its training data, not on actual wiki page content. Plausible-sounding answers can be confidently wrong on detail (observed: "OpenG2P primarily focuses on the registry aspect" — wrong, OpenG2P has multiple modules).
-- **Project mode (Phase 1 walkthrough)** — reads the Registry playbook directly from `g2p-wiki/raw/gitbook/.../use-case-implementation.md` (the gitbook mirror), not via the wiki layer. Also passes `CLAUDE.md` + index for off-topic grounding (added 2026-05-03), but same drilling limitation: the model sees the index, not page bodies.
-
-**The fix — `WikiClient` abstraction with OpenAI function calling:**
-
-Add a typed wiki access layer (`src/lib/wiki/client.ts`) with methods like:
-
-```ts
-interface WikiClient {
-  getPlaybook(product: "registry"): Promise<PhaseSpec[]>;
-  getPage(slug: string): Promise<WikiPage | null>;
-  search(query: string, limit?: number): Promise<WikiPage[]>;
-  listByType(type: PageType): Promise<WikiPageRef[]>;
-  getRelatedTo(slug: string): Promise<WikiPage[]>;
-}
-```
-
-Expose these as OpenAI tools to both Chat-mode and Project-mode handlers:
-
-- `wiki_get_page(slug)` — fetch full content of a wiki page
-- `wiki_search(query)` — full-text search across pages
-- `wiki_list_by_type(type)` — list pages of a given type
-
-Model flow becomes the Karpathy-style query workflow: read index → pick candidate pages → call `wiki_get_page` for each → synthesise an answer with grounded citations. Adds a turn-loop in the handler (well-trodden pattern with OpenAI function calling).
-
-**Wiki-side companion change:** mirror playbook source pages verbatim into `wiki/playbooks/` instead of letting the synthesis pass collapse their structure. Then `WikiClient.getPlaybook` reads from `wiki/playbooks/` and the advisor never needs to know `raw/` exists.
-
-**Estimated effort:** ~1 day (≈300 lines across ~5 files in this repo + a small `mirror:playbooks` step in the wiki repo).
+Implemented. See the [Wiki access](#wiki-access) section above for the architecture. Closed both the `raw/`-bypass on the advisor side and the synthesis-collapses-playbooks problem on the wiki side. Files added: `src/lib/wiki/client.ts`, `src/lib/llm/tools.ts`; obsolete `src/lib/wiki/reader.ts` removed; wiki repo gained `tools/src/mirror/playbooks.ts` + `mirror:playbooks` CLI step wired into `update.sh`.
 
 ### 2. Validate "volunteered info" capture
 
@@ -329,6 +316,67 @@ Once the `WikiClient` lands and Chat-mode answers are grounded, surface citation
 - A clickable `https://docs.openg2p.org/...` link
 
 The chat system prompt already requests this, but without page-body grounding the model rarely produces useful citations.
+
+### 5. Requirements doc versioning + wiki feedback (lessons as a synthesis input)
+
+**Two coupled concerns.** Best designed independently even though both fire on the same trigger ("approved" event):
+- **Requirements doc versioning** — the deliverable the implementer takes away. Multiple versions over time as they refine.
+- **Wiki feedback** — generalised, anonymised lessons that flow back into the wiki's synthesis pipeline so future advisor sessions get smarter for OTHER implementers.
+
+**Settled design decisions** (from earlier discussion):
+
+- **Storage:** new `requirements_documents` table with `(project_id, version, status, content_md, working_case snapshot, source, approved_at, approved_by)`. Status: `draft | approved | superseded`. Content is markdown.
+- **`working_case` stays the source of truth.** The doc regenerates from it. Free-form markdown editing of the doc is deferred — keep doc and working_case in lockstep first.
+- **Generation triggers:** auto on `g2p-advisor:phase_complete` event (v1), manual "Regenerate" button (v2+ as user edits answers), manual edit/save (deferred).
+- **Approval:** approving a new version automatically marks the previous approved version as `superseded`. Multiple drafts may coexist; only one approved at a time.
+- **PII scrubber: LLM-only initially.** Add Microsoft Presidio as a sidecar later only if real leakage shows up. Scrub list includes country names, department names, project codenames, specific scale numbers, vendor names — not just standard PII.
+- **Pattern extraction: LLM-decided** (we'll review results). Multiple lesson candidates per approved doc are expected.
+- **Admin review:** single admin (you) for now. Lesson candidates land in `g2p-wiki/lessons/proposed/` as plain markdown; approve via `git mv` to `g2p-wiki/lessons/`. No multi-admin review UI yet.
+- **Feedback timing:** on-approval (not nightly batch). Switch to batch only if it gets noisy.
+
+**Wiki integration approach (Pattern C — lessons-as-synthesis-input):**
+
+Lessons are NOT just a parallel pile of pages the model finds via search. They're a **feedback layer that flows back through the same synthesis pipeline that built the rest of the wiki**. Specifically:
+
+```
+Approved lesson lands at g2p-wiki/lessons/<id>.md   ← standalone, queryable, citable
+       ↓
+Next `npm run synthesise:cross` reads lessons/ alongside entities/ and sources/
+       ↓
+wiki/concepts/* and wiki/comparisons/* regenerate, incorporating lesson insights
+       ↓
+Concept pages now reference [[lesson-...]] in a "Lessons from real implementations"
+section. The advisor's wiki_search / wiki_get_page tools find both standalone
+lessons AND the integrated concept pages.
+```
+
+This way each lesson is BOTH a durable artefact (provenance preserved, retractable, individually citable) AND an input to synthesis (knowledge actually compounds in the wiki rather than accumulating as a parallel pile). Matches how human knowledge bases work — a chapter (concept page) cites case studies (lessons) and synthesises their insights, but the case studies stay separately referenceable.
+
+**Wiki-side changes required for Pattern C:**
+
+- Add `lesson` page type to CLAUDE.md schema. Body sections: `## Pattern`, `## When it applies`, `## Tactical guidance`, `## Anonymised origin`.
+- `synthesise:cross` ([tools/src/synthesise/cross.ts](../g2p-wiki/tools/src/synthesise/cross.ts)) reads `lessons/` in addition to `entities/` + `sources/`. Cross prompt instructs: "incorporate lesson insights into concept/comparison pages where applicable; reference via `[[lesson-...]]` rather than restating".
+- Add `lesson` to `wiki/index.md` grouping and to the lint's `REQUIRED_BODY_SECTIONS` map.
+- Lessons themselves are admin-curated content (not LLM-synthesised). They feed INTO synthesis but aren't outputs of synthesis.
+
+**Advisor-side: `WikiClient.listByType` extended to accept `lesson`. Otherwise no changes — existing `wiki_search` and `wiki_get_page` find lesson pages naturally.**
+
+**Build sequence (pause-able between groups):**
+
+| # | What | Effort |
+|---|---|---|
+| 5.1 | `requirements_documents` table + auto-generation on phase complete (renders MD from working_case + playbook) + GET endpoint for latest version | ~2 hours |
+| 5.2 | Read-only requirements doc tab in project view (renders the MD) | ~2 hours |
+| 5.3 | Approve / Regenerate buttons + version history dropdown + diff view | ~3 hours |
+| 5.4 | PII scrub + lesson extraction pipeline (LLM-only). Writes to `g2p-wiki/lessons/proposed/` | ~6 hours |
+| 5.5 | Admin review queue (initial: just the proposed/ folder + git mv pattern). Wiki-side changes for Pattern C — add `lesson` page type to schema, update `synthesise:cross` to read lessons/, lint rules | ~3 hours |
+| 5.6 | (Optional, deferred) free-form markdown editor for the doc; multi-admin review UI | ~4 hours each |
+
+Steps 5.1–5.3 deliver the implementer-facing requirements doc with versioning. Steps 5.4–5.5 close the wiki feedback loop. Step 5.6 is polish.
+
+**Two open items (don't block start):**
+- Multi-admin model: deferred until there's a second reviewer. Today: single admin via filesystem PRs.
+- Free-form doc editing: deferred until implementers ask for it.
 
 ### 4. Sessions + gap detection + feedback loop into the wiki
 

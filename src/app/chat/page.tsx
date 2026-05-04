@@ -20,7 +20,7 @@ export default async function ChatPage(): Promise<JSX.Element> {
             </p>
           </div>
           <div className="flex-1 overflow-hidden bg-brand-grey-light">
-            <ChatBox endpoint="/api/chat" placeholder="Ask anything about OpenG2P…" />
+            <ChatBox endpoint="/api/chat" placeholder="Ask anything about OpenG2P…" accent="orange" />
           </div>
         </div>
       </main>

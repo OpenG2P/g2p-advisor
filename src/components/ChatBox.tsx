@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Paperclip } from "lucide-react";
 import type { MessageDTO, StreamChunk } from "@/lib/types";
 
 export interface ChatBoxProps {
@@ -13,6 +14,15 @@ export interface ChatBoxProps {
   /** Optional callback invoked when an SSE event signals a phase completion. */
   onPhaseComplete?: (phase: number) => void;
   placeholder?: string;
+  /** Brand colour for the send button + user-message bubble. */
+  accent?: "yellow" | "orange";
+  /** When true: if history is empty on mount, auto-POST an empty body to
+   *  trigger the server's "kickoff" path (welcome message + first batch). */
+  kickoffOnEmpty?: boolean;
+  /** When set, exposes a paperclip button that uploads a file to this URL.
+   *  Server is expected to extract Discovery answers from the doc and reply
+   *  with a JSON { summary, captured }. */
+  uploadEndpoint?: string;
 }
 
 interface DisplayMessage {
@@ -29,30 +39,127 @@ export function ChatBox({
   onWorkingCaseUpdate,
   onPhaseComplete,
   placeholder = "Type your message…",
+  accent = "yellow",
+  kickoffOnEmpty = false,
+  uploadEndpoint,
 }: ChatBoxProps): JSX.Element {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  // Tracks the endpoint we've already fired kickoff for. Guards against
+  // React 18 Strict Mode double-invocation of the mount effect (which would
+  // otherwise post two kickoff turns and concatenate two welcome streams
+  // into the same placeholder bubble).
+  const kickoffEndpointRef = useRef<string | null>(null);
+  const accentClasses = {
+    yellow: {
+      bubble: "bg-brand-yellow text-brand-black",
+      button: "bg-brand-yellow text-brand-black",
+    },
+    orange: {
+      bubble: "bg-brand-orange text-white",
+      button: "bg-brand-orange text-white",
+    },
+  }[accent];
 
-  // Load history on mount / when endpoint changes
+  // Load history on mount / when endpoint changes; if empty and kickoffOnEmpty,
+  // fire the kickoff turn so the user sees an opening welcome.
   useEffect(() => {
     void (async () => {
       const res = await fetch(endpoint);
       const data = (await res.json()) as { messages: MessageDTO[] };
-      setMessages(
-        data.messages.map((m) => ({
-          role: m.role === "assistant" ? "assistant" : "user",
-          content: m.content,
-        })),
-      );
+      const initial = data.messages.map((m) => ({
+        role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
+        content: m.content,
+      }));
+      setMessages(initial);
+      if (
+        kickoffOnEmpty &&
+        initial.length === 0 &&
+        kickoffEndpointRef.current !== endpoint
+      ) {
+        kickoffEndpointRef.current = endpoint;
+        void sendKickoff();
+      }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint]);
 
   useEffect(() => {
     const el = scrollerRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  async function handleUpload(file: File): Promise<void> {
+    if (!uploadEndpoint || uploading || busy) return;
+    setUploading(true);
+    // Optimistically show what's happening — user bubble + assistant placeholder.
+    setMessages((m) => [
+      ...m,
+      { role: "user", content: `_Uploading **${file.name}** (${(file.size / 1024).toFixed(1)} KB)…_` },
+      { role: "assistant", content: "_Reading the document and extracting Discovery answers…_", streaming: true },
+    ]);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(uploadEndpoint, { method: "POST", body: fd });
+      const data = (await res.json().catch(() => ({}))) as {
+        summary?: string;
+        capturedCount?: number;
+        captured?: Record<string, unknown>;
+        error?: string;
+      };
+      if (!res.ok) {
+        const errMsg = data.error ?? `HTTP ${res.status}`;
+        setMessages((m) => {
+          const last = m[m.length - 1];
+          if (!last?.streaming) return m;
+          return [
+            ...m.slice(0, -1),
+            { ...last, streaming: false, content: `**Upload failed:** ${errMsg}` },
+          ];
+        });
+      } else {
+        // Push captured values into the working_case panel.
+        if (data.captured) {
+          for (const [k, v] of Object.entries(data.captured)) {
+            onWorkingCaseUpdate?.(k, v);
+          }
+        }
+        setMessages((m) => {
+          const last = m[m.length - 1];
+          if (!last?.streaming) return m;
+          return [
+            ...m.slice(0, -1),
+            { ...last, streaming: false, content: data.summary ?? "Done." },
+          ];
+        });
+      }
+    } catch (e) {
+      setMessages((m) => {
+        const last = m[m.length - 1];
+        if (!last?.streaming) return m;
+        return [
+          ...m.slice(0, -1),
+          { ...last, streaming: false, content: `**Upload failed:** ${(e as Error).message}` },
+        ];
+      });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function sendKickoff(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    // Add an assistant placeholder only — no user bubble for kickoff.
+    setMessages((m) => [...m, { role: "assistant", content: "", streaming: true }]);
+    await runStreamPost("");
+  }
 
   async function send(): Promise<void> {
     const content = input.trim();
@@ -66,6 +173,10 @@ export function ChatBox({
       { role: "assistant", content: "", streaming: true },
     ]);
 
+    await runStreamPost(content);
+  }
+
+  async function runStreamPost(content: string): Promise<void> {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -173,7 +284,7 @@ export function ChatBox({
             <div
               className={`max-w-2xl rounded-lg px-4 py-2 ${
                 m.role === "user"
-                  ? "bg-brand-yellow text-brand-black"
+                  ? accentClasses.bubble
                   : "bg-white text-brand-black shadow-sm"
               }`}
             >
@@ -189,6 +300,29 @@ export function ChatBox({
       </div>
       <div className="border-t border-brand-grey bg-white p-3">
         <div className="flex gap-2">
+          {uploadEndpoint ? (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.doc,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUpload(f);
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy || uploading}
+                title="Upload a requirements document (PDF / DOCX / TXT / MD)"
+                className="flex items-center justify-center rounded border border-brand-grey px-3 py-2 text-brand-black/70 hover:border-brand-orange hover:bg-brand-orange/10 hover:text-brand-orange disabled:opacity-50"
+              >
+                <Paperclip size={16} />
+              </button>
+            </>
+          ) : null}
           <input
             type="text"
             value={input}
@@ -199,14 +333,14 @@ export function ChatBox({
                 void send();
               }
             }}
-            disabled={busy}
-            placeholder={placeholder}
+            disabled={busy || uploading}
+            placeholder={uploading ? "Uploading…" : placeholder}
             className="flex-1 rounded border border-brand-grey px-3 py-2 text-sm focus:border-brand-yellow focus:outline-none disabled:bg-brand-grey-light"
           />
           <button
             onClick={() => void send()}
-            disabled={busy || !input.trim()}
-            className="rounded bg-brand-yellow px-4 py-2 text-sm font-medium text-brand-black hover:brightness-95 disabled:opacity-50"
+            disabled={busy || uploading || !input.trim()}
+            className={`rounded px-4 py-2 text-sm font-medium hover:brightness-95 disabled:opacity-50 ${accentClasses.button}`}
           >
             Send
           </button>
