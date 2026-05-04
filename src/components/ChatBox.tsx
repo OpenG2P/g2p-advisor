@@ -200,33 +200,9 @@ export function ChatBox({
   }
 
   async function runStreamPost(content: string): Promise<void> {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
-    });
-
-    if (!res.ok || !res.body) {
-      setMessages((m) => {
-        const last = m[m.length - 1];
-        if (last?.streaming) {
-          last.content = `Error: HTTP ${res.status}`;
-          last.streaming = false;
-        }
-        return [...m];
-      });
-      setBusy(false);
-      return;
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    // SSE messages are framed by `data: ...\n\n`. Accumulate, split, parse.
-    // IMPORTANT: setState updaters must be PURE (no in-place mutation of prev
-    // state). React 18 Strict Mode invokes updaters twice in dev to detect
-    // exactly this; mutation here would cause every delta to be appended twice.
+    // setState updaters must be PURE (no in-place mutation of prev state).
+    // React 18 Strict Mode invokes updaters twice in dev to detect exactly
+    // this; mutation here would cause every delta to be appended twice.
     const update = (deltaText: string) => {
       setMessages((m) => {
         const last = m[m.length - 1];
@@ -237,61 +213,84 @@ export function ChatBox({
         ];
       });
     };
-    const finishStreaming = () => {
+    const finishStreaming = (errorText?: string) => {
       setMessages((m) => {
         const last = m[m.length - 1];
         if (!last?.streaming) return m;
+        const stripped = last.content.replace(TAG_STRIP_RE, "").trim();
+        const final = errorText
+          ? (stripped ? `${stripped}\n\n_${errorText}_` : `_${errorText}_`)
+          : stripped || "_(no response received from the model)_";
         return [
           ...m.slice(0, -1),
-          {
-            ...last,
-            streaming: false,
-            content: last.content.replace(TAG_STRIP_RE, "").trim(),
-          },
+          { ...last, streaming: false, content: final },
         ];
       });
     };
 
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() ?? "";
-      for (const evt of events) {
-        const line = evt.trim();
-        if (!line.startsWith("data:")) continue;
-        const json = line.slice(5).trim();
-        if (!json) continue;
-        try {
-          const chunk = JSON.parse(json) as StreamChunk;
-          switch (chunk.type) {
-            case "delta":
-              update(chunk.text);
-              break;
-            case "working_case_update":
-              onWorkingCaseUpdate?.(chunk.key, chunk.value);
-              break;
-            case "phase_complete":
-              onPhaseComplete?.(chunk.phase);
-              break;
-            case "done":
-              finishStreaming();
-              break;
-            case "error":
-              update(`\n\n_Error: ${chunk.message}_`);
-              finishStreaming();
-              break;
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+
+      if (!res.ok || !res.body) {
+        const bodyText = await res.text().catch(() => "");
+        finishStreaming(`Server error: HTTP ${res.status}${bodyText ? ` — ${bodyText.slice(0, 200)}` : ""}`);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      // SSE messages are framed by `data: ...\n\n`. Accumulate, split, parse.
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() ?? "";
+        for (const evt of events) {
+          const line = evt.trim();
+          if (!line.startsWith("data:")) continue;
+          const json = line.slice(5).trim();
+          if (!json) continue;
+          try {
+            const chunk = JSON.parse(json) as StreamChunk;
+            switch (chunk.type) {
+              case "delta":
+                update(chunk.text);
+                break;
+              case "working_case_update":
+                onWorkingCaseUpdate?.(chunk.key, chunk.value);
+                break;
+              case "phase_complete":
+                onPhaseComplete?.(chunk.phase);
+                break;
+              case "done":
+                finishStreaming();
+                break;
+              case "error":
+                finishStreaming(`Error: ${chunk.message}`);
+                break;
+            }
+          } catch {
+            // ignore malformed event
           }
-        } catch {
-          // ignore malformed event
         }
       }
-    }
 
-    finishStreaming();
-    setBusy(false);
+      finishStreaming();
+    } catch (e) {
+      // Catch fetch failures, stream-read failures, etc. Without this, busy
+      // would stay true and the placeholder bubble would never resolve.
+      finishStreaming(`Stream failed: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

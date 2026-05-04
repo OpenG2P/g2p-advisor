@@ -174,19 +174,24 @@ The advisor reads `g2p-wiki/lessons/` alongside the wiki when answering future q
 
 ## Wiki access
 
-Both modes go through a typed `WikiClient` ([`src/lib/wiki/client.ts`](src/lib/wiki/client.ts)) that reads the `g2p-wiki` repo from disk. The advisor does NOT read `raw/` directly — the wiki is the single runtime source of truth.
+Both modes go through a typed `WikiClient` ([`src/lib/wiki/client.ts`](src/lib/wiki/client.ts)) that reads the `g2p-wiki` repo from disk. The synthesised `wiki/` tree is the primary runtime source; `raw/` is also accessible (read-only, path-traversal-guarded) for cases where the synthesised pages don't carry enough detail.
 
-Three OpenAI **function-calling tools** are exposed to the LLM in both Chat and Project modes (declared in [`src/lib/llm/tools.ts`](src/lib/llm/tools.ts)):
+**Wiki tools** exposed to the LLM in both Chat and Project modes (declared in [`src/lib/llm/tools.ts`](src/lib/llm/tools.ts)):
 
-- `wiki_search(query, limit?)` — substring search across all wiki page bodies, ranked.
-- `wiki_get_page(slug)` — fetch a page's full body + frontmatter.
+- `wiki_search(query, limit?)` — substring search across synthesised wiki pages, ranked. Default limit 15, max 40. Returns ~600-char paragraph-snapped excerpts.
+- `wiki_get_page(slug)` — fetch a page's full body + frontmatter (truncated at 30K chars).
 - `wiki_list_by_type(type)` — enumerate pages of a given type (concepts, entities, etc.).
+- `wiki_grep(pattern, pathPrefix?, maxHits?, contextLines?)` — regex grep across BOTH `wiki/` and `raw/` markdown/yaml files. Returns matching lines with surrounding context.
+- `wiki_read_raw(path)` — read an original Gitbook / repo file from `raw/` by relative path. Path-traversal-guarded; only files under `raw/` are accessible.
 
-A shared `runToolLoop()` helper handles the function-calling loop: model emits tool calls → server dispatches to `WikiClient` → results fed back into the conversation → model produces final streamed response. Tool calls are not surfaced to the user, only logged server-side. Cap at 6 iterations to bound runaway loops.
+**Project-mode-only mutation tools** (declared on the same loop, gated by a `recording` callback context):
+
+- `record_discovery_answer(id, value)` — persist a Discovery item answer into `working_case` and emit an SSE update. Replaced the old `g2p-advisor:record` fenced-text protocol; the regex parse is kept as a fallback only.
+- `phase_complete(phase)` — advance the project to the next phase and emit an SSE event.
+
+A shared `runToolLoop()` helper handles the function-calling loop: model emits tool calls → server dispatches via `WikiClient` (or recording callbacks for the mutation tools) → results fed back into the conversation → model produces final streamed response. Tool calls are not surfaced to the user, only logged server-side. Cap at 20 iterations.
 
 **Playbooks are special.** Phase walkthrough pages (e.g., the Registry use-case-implementation guide) are deliberately structured (`#### item_id` + bulleted Discovery item fields). The standard source-synthesis pass collapses that structure into prose. So playbooks bypass synthesis: a `mirror:playbooks` step in the wiki tools copies them verbatim from `raw/gitbook/` into `wiki/playbooks/<slug>.md`, with frontmatter added. `WikiClient.getPlaybook("registry")` reads from there.
-
-**Phase 1 still uses tag-based recording.** The `g2p-advisor:record` and `g2p-advisor:phase_complete` fenced-JSON tags drive working_case writes and phase advancement. The wiki tools are *additive* for grounding clarifying questions — they don't replace the recording protocol.
 
 ## Tech stack
 
@@ -440,29 +445,76 @@ Steps 4.1–4.3 are the runtime capture layer (advisor-side only). Steps 4.5–4
 
 ### 6. Section-aware wiki query tool (`wiki_query`) — Karpathy's "qmd" pattern
 
-**Problem:** today the model has only `wiki_search` (substring → 220-char excerpt) and `wiki_get_page` (whole page, truncated at 8K chars). Two known consequences:
-- The 220-char excerpt is too narrow for the model to reliably pick the right page → it loads wrong / extra pages, wasting tool iterations and tokens.
-- `wiki_get_page` returns the whole page even when only one section is relevant — most of the 8K is wasted context.
+**Status note (2026-05-04):** the related cheap wins from the same discussion — `wiki_grep`, `wiki_read_raw` exposing `raw/`, `wiki_get_page` truncation 8K → 30K, `MAX_ITERATIONS` 6 → 20, richer paragraph-snapped search excerpts (default limit 15) — have all been applied. See the [Wiki access](#wiki-access) section for the current tool surface. This TODO is now narrower in scope: just the section-aware splitter described below.
 
-**Proposal:** add a third tool `wiki_query(query, n?)` that returns the top-N matching **sections** (the smallest `##`/`###` block containing the hit), each with its slug, heading path, and full section body (~500–1.5K tokens typical). Karpathy calls this "qmd" in his LLM-Wiki article — markdown headings as a free, author-curated index, beating both vector chunks and substring excerpts.
+**Problem:** even with the richer ~600-char paragraph-snapped excerpts, `wiki_search` still returns a windowed view rather than an author-bounded unit, and `wiki_get_page` still returns the whole page when often only one section is relevant.
+
+**Proposal:** add a tool `wiki_query(query, n?)` that returns the top-N matching **sections** (the smallest `##`/`###` block containing the hit), each with its slug, heading path, and full section body (~500–1.5K tokens typical). Karpathy calls this "qmd" in his LLM-Wiki article — markdown headings as a free, author-curated index, beating both vector chunks and substring excerpts.
 
 **Why it's worth doing:**
-- **Quality up:** model picks from real section content, not a 220-char snippet → better routing decisions; gets coherent authored blocks with heading context.
-- **Cost down:** tool-result tokens drop from ~6K (two full pages) to ~2K (two sections); often eliminates the search→get_page round-trip. Roughly **30–50% reduction on chat-mode token spend**, layered on top of prompt caching.
-- **Model-agnostic:** helps `gpt-4o-mini` today and Sonnet/Haiku tomorrow. Doesn't conflict with the API/model decision.
+- **Quality up:** model picks from real section content as a coherent authored block with heading context.
+- **Cost down:** tool-result tokens drop further; often eliminates a search→get_page round-trip. Incremental ~15–25% reduction on top of the search/excerpt improvements already shipped.
+- **Model-agnostic:** helps any model (current `gpt-4o-mini` and any future Sonnet/Haiku/Llama).
 - **Cheap to build:** ~1–2 hours. Section splitter (~30 lines), section index built at wiki-load time, one new tool definition + dispatch case, prompt update.
 
 **What it doesn't replace:**
-- `wiki_get_page` stays as fallback for whole-page mental models (e.g., reading a playbook end-to-end).
+- `wiki_get_page` stays for whole-page mental models (reading a playbook end-to-end).
+- `wiki_grep` stays for raw/ scans and regex needs.
 - The Phase-1 playbook is still loaded whole via `getPlaybook` — separate path, untouched.
-- Cross-cutting "compare A vs B across the whole wiki" questions still want multiple section pulls.
 
 **Files to touch:**
 - [src/lib/wiki/client.ts](src/lib/wiki/client.ts) — section splitter, section index in `loadAllPages`, `query(text, n)` method.
 - [src/lib/llm/tools.ts](src/lib/llm/tools.ts) — `wiki_query` tool definition + dispatch case.
-- [src/lib/prompts/chat.ts](src/lib/prompts/chat.ts) and [src/lib/prompts/phase1.ts](src/lib/prompts/phase1.ts) — instruct the model to prefer `wiki_query` for narrow lookups; `wiki_get_page` only when a whole-page view is genuinely needed.
+- [src/lib/prompts/chat.ts](src/lib/prompts/chat.ts) and [src/lib/prompts/phase1.ts](src/lib/prompts/phase1.ts) — instruct the model to prefer `wiki_query` for narrow lookups.
 
 **Sequencing:** worth doing BEFORE any model swap, so a future Sonnet-vs-mini comparison measures the model change cleanly rather than conflating it with a tools change.
+
+### 7. Re-add `wiki/index.md` to Chat-mode system prompt if quality drops
+
+**What changed (2026-05-04):** the inlined `wiki/index.md` was removed from the Chat-mode system prompt. It was ~18K tokens — bigger than Groq's free-tier 12K-TPM cap, so a single chat call would 413. After the change, Chat-mode discovers pages via `wiki_list_by_type` on demand instead.
+
+**What "browse-all-pages-at-a-glance" gave us, and what we lost:**
+
+`wiki/index.md` is the auto-maintained catalog of every wiki page — slug, title, type, and a one-line summary per page (a few hundred entries today). Inlining it gave the model an upfront mental map of the whole knowledge graph: it could route to the right page in zero tool calls because it could see *all* candidate titles + summaries at once.
+
+Without it, the model has to:
+- Call `wiki_list_by_type` first (one tool round-trip per category — concept / entity / source / comparison / playbook) to discover what exists. Returns slug + title only — no summaries.
+- OR guess keywords and call `wiki_search` / `wiki_grep` and hope the right page surfaces in the top hits.
+
+**Likely quality consequences to watch for:**
+- **Worse routing on broad / cross-cutting questions.** "How does eligibility relate to scoring?" used to let the model see both `concept-eligibility` and `concept-targeting-and-scoring` titles + summaries side-by-side and pick both. Now it has to enumerate concepts, scan slugs, then call get_page on each guess.
+- **Missed cross-references.** When a question maps to a page whose title doesn't contain the obvious keyword (e.g. asking about "outbound webhooks" → answer lives in `entity-event-bus`), the inlined index's summary line would have flagged it. Search/grep on "webhook" might miss it entirely.
+- **Extra tool round-trips per turn.** What used to be 1–2 tool calls might now be 3–4. Within the 20-iteration cap so functional, but slower + slightly more cost.
+- **Potential "I couldn't find anything" misses** when the model gives up after one search instead of enumerating.
+
+**When to revisit this TODO:**
+- If real chat usage shows shallow / wrong-page answers compared to before, restore the inlined index.
+- If you upgrade Groq to Dev tier (TPM jumps from 12K → ~30K for Llama 3.3 70B), the size constraint disappears — restoring inline becomes free.
+- If TODO #6 (`wiki_query` / qmd section-aware tool) lands first, the per-call token cost drops enough that the index might fit again on free tier.
+
+**To restore (if needed):**
+- [src/lib/prompts/chat.ts](src/lib/prompts/chat.ts) — re-add `wikiIndex: string` to `ChatSystemPromptArgs` and re-inline it after the CLAUDE.md block.
+- [src/app/api/chat/route.ts](src/app/api/chat/route.ts) — re-destructure `index` from `getContextBundle()` and pass `wikiIndex: index` again.
+- The git history before this commit has the exact snippet.
+
+**Note:** Project-mode still inlines the playbook + Discovery items (which are mode-specific and indispensable to the walkthrough), so this trade-off is Chat-only.
+
+### 8. Add an "Agent Guidance" section to `g2p-wiki/CLAUDE.md` (Karpathy-style agent.md pattern)
+
+**What this is.** Karpathy's LLM-Wiki article describes an `agent.md` (or `CLAUDE.md`, same thing) — a contract file at the wiki root that tells consuming agents how the wiki is structured AND **how to query it well**. We have the structural half today (`g2p-wiki/CLAUDE.md` defines page types, synthesis rules, lint enforcement). We're missing the operational half.
+
+**Why this matters.** Both Claude CLI (when run in `g2p-wiki/`) and the advisor (which inlines `CLAUDE.md` via `getContextBundle()`) read this file. One file, two consumers, both benefit equally. The current omission caused a real bug — Gemini answered "what are the major modules?" with Registry Gen 2 sub-components because it routed to `wiki_list_by_type("entity")` and didn't realise that `source`-type pages contain the authoritative top-level overviews. The wiki HAD the answer (`source-gitbook-readme` literally lists the four modules) — Gemini just didn't know to look there.
+
+**Proposed addition to `g2p-wiki/CLAUDE.md`:** a new `## Agent Guidance — recommended retrieval patterns` section with operational hints, e.g.:
+- *"For 'major modules / landscape / overview' questions: start with `source` pages. `source-gitbook-readme` is the canonical OpenG2P platform overview; it names the four core modules."*
+- *"For specific 'what is X' questions where X is a concrete thing: try `concept-X` then `entity-X`."*
+- *"For deployment / how-to questions: load the relevant `playbook-*` page directly by slug."*
+- *"Source pages are NOT raw — they're cleaned, summarised top-level pages keyed to canonical Gitbook sections."*
+- *"If a question seems to span multiple modules (Registry + PBMS + SPAR + Bridge), check `comparison-*` pages — they synthesise across modules."*
+
+**Why park this as a TODO instead of doing it now:** the file lives in `g2p-wiki/`, not the advisor repo. It's a wiki-side change, and we mitigated the immediate Gemini failure mode by encoding the same guidance directly in the advisor's chat prompt + by surfacing summaries in `wiki_list_by_type` (see fixes A+B applied 2026-05-04). The wiki-side addition would let Claude CLI benefit too, and would centralise the guidance in one canonical spot — but it's not blocking.
+
+**When to do it:** next time we're in `g2p-wiki/` for unrelated work, or if we add new agent integrations beyond the advisor (Codex, GPTs, custom MCP server).
 
 ## Tech stack (v0.1)
 

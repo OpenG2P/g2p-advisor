@@ -100,6 +100,60 @@ function wikiPath(...parts: string[]): string {
   return resolve(process.cwd(), WIKI_PATH, ...parts);
 }
 
+/**
+ * Extract a short one-line summary from a page, used by listByType so the
+ * model gets the same browse-at-a-glance signal that wiki/index.md provides
+ * — but on demand, per-category, without the up-front token cost.
+ *
+ * Priority:
+ *   1. Frontmatter `summary` or `description` if present
+ *   2. First paragraph after a `## Summary` heading (synthesised pages follow this convention)
+ *   3. First non-heading, non-empty paragraph of the body
+ * Truncated to ~220 chars on a word boundary.
+ */
+function extractSummary(page: WikiPage): string | undefined {
+  const meta = page.meta;
+  const fmSummary =
+    typeof meta.summary === "string" && meta.summary.trim()
+      ? meta.summary.trim()
+      : typeof meta.description === "string" && meta.description.trim()
+        ? meta.description.trim()
+        : undefined;
+  if (fmSummary) return truncate(fmSummary, 220);
+
+  // Try the "## Summary" section.
+  const summaryMatch = page.body.match(/^##\s+Summary\s*\n+([\s\S]+?)(?:\n##\s|\n$|$)/m);
+  if (summaryMatch) {
+    const text = summaryMatch[1].trim().replace(/\n+/g, " ");
+    if (text) return truncate(text, 220);
+  }
+
+  // Fallback: first non-heading paragraph.
+  const lines = page.body.split("\n");
+  let para: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (para.length) break;
+      continue;
+    }
+    if (trimmed.startsWith("#")) {
+      if (para.length) break;
+      continue;
+    }
+    para.push(trimmed);
+  }
+  if (para.length) return truncate(para.join(" "), 220);
+  return undefined;
+}
+
+function truncate(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > max * 0.7 ? cut.slice(0, lastSpace) : cut) + "…";
+}
+
 async function readPageFile(absPath: string): Promise<WikiPage | null> {
   let text: string;
   try {
@@ -240,6 +294,7 @@ class FilesystemWikiClient implements WikiClient {
         slug: p.slug,
         type: p.type,
         title: p.title,
+        summary: extractSummary(p),
       }))
       .sort((a, b) => a.slug.localeCompare(b.slug));
   }

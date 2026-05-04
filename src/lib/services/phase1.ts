@@ -16,7 +16,7 @@
  */
 
 import "server-only";
-import { getOpenAI, MODEL } from "../openai";
+import { getLLM } from "../llm";
 import { phase1SystemPrompt } from "../prompts/phase1";
 import { parsePlaybook, type DiscoveryItem } from "../wiki/playbook";
 import { setWorkingCaseValue, setProjectPhase, getProject } from "./projects";
@@ -104,12 +104,16 @@ export async function streamPhase1Turn(args: {
   }
   const history = await listProjectMessages(projectId, 100);
 
+  // Filter out empty assistant messages — see chat/route.ts for the rationale
+  // (Gemini and some other providers reject conversations containing them).
   const initialMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: system },
-    ...history.map((m) => ({
-      role: m.role as "user" | "assistant",
-      content: m.content,
-    })),
+    ...history
+      .filter((m) => !(m.role === "assistant" && (m.content ?? "").trim() === ""))
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
   ];
 
   if (kickoff) {
@@ -138,9 +142,10 @@ export async function streamPhase1Turn(args: {
       let phaseCompletedViaTool: number | null = null;
 
       try {
+        const llm = getLLM("project");
         const result = await runToolLoop({
-          client: getOpenAI(),
-          model: MODEL,
+          client: llm.client,
+          model: llm.model,
           messages: initialMessages,
           temperature: 0.2,
           onContent: (delta) => {
@@ -194,7 +199,16 @@ export async function streamPhase1Turn(args: {
         }
         console.log(`[phase1] tool-loop iterations=${result.iterations} tool_calls=${result.toolCalls.length}`);
 
-        await appendProjectMessage(projectId, "assistant", stripTags(finalText));
+        // Don't persist empty/whitespace-only assistant turns — they corrupt
+        // history for the next turn (see chat/route.ts for full rationale).
+        const stripped = stripTags(finalText);
+        if (stripped.trim()) {
+          await appendProjectMessage(projectId, "assistant", stripped);
+        } else {
+          console.warn(
+            `[phase1] not persisting empty assistant turn for project ${projectId} (would corrupt history).`,
+          );
+        }
 
         send({ type: "done" });
         controller.close();

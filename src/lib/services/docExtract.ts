@@ -22,7 +22,7 @@ import "server-only";
 // @ts-expect-error — no type defs for the deep path
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import mammoth from "mammoth";
-import { getOpenAI, MODEL } from "../openai";
+import { getLLM } from "../llm";
 import { getWikiClient } from "../wiki/client";
 import { parsePlaybook } from "../wiki/playbook";
 import { setWorkingCaseValue } from "./projects";
@@ -180,9 +180,9 @@ export async function extractRequirementsFromDoc(args: {
     docText,
   ].join("\n");
 
-  const openai = getOpenAI();
-  const completion = await openai.chat.completions.create({
-    model: MODEL,
+  const llm = getLLM("project");
+  const completion = await llm.client.chat.completions.create({
+    model: llm.model,
     messages: [
       { role: "system", content: system },
       { role: "user", content: userMsg },

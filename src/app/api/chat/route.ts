@@ -11,7 +11,7 @@
 
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { getOpenAI, MODEL } from "@/lib/openai";
+import { getLLM } from "@/lib/llm";
 import { chatSystemPrompt } from "@/lib/prompts/chat";
 import { appendChatMessage, listChatMessages } from "@/lib/services/messages";
 import { getWikiClient } from "@/lib/wiki/client";
@@ -31,15 +31,23 @@ export async function POST(req: Request): Promise<Response> {
   if (!content) return NextResponse.json({ error: "content is required" }, { status: 400 });
 
   const wiki = getWikiClient();
-  const { claudeMd, index } = await wiki.getContextBundle();
-  const system = chatSystemPrompt({ claudeMd, wikiIndex: index });
+  // wiki/index.md (~18K tokens) is intentionally NOT inlined — model uses
+  // wiki_list_by_type to discover pages on demand. See README TODO #7.
+  const { claudeMd } = await wiki.getContextBundle();
+  const system = chatSystemPrompt({ claudeMd });
 
   await appendChatMessage(user.id, "user", content);
   const history = await listChatMessages(user.id, 100);
 
+  // Filter out any empty / whitespace-only assistant messages. Some providers
+  // (notably Gemini's OpenAI-compat endpoint) reject the whole conversation if
+  // an assistant turn has zero-length content, returning an empty completion
+  // forever — which then gets persisted as another empty message, etc.
   const initialMessages = [
     { role: "system" as const, content: system },
-    ...history.map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+    ...history
+      .filter((m) => !(m.role === "assistant" && (m.content ?? "").trim() === ""))
+      .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
   ];
 
   const encoder = new TextEncoder();
@@ -49,9 +57,10 @@ export async function POST(req: Request): Promise<Response> {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
 
       try {
+        const llm = getLLM("chat");
         const result = await runToolLoop({
-          client: getOpenAI(),
-          model: MODEL,
+          client: llm.client,
+          model: llm.model,
           messages: initialMessages,
           temperature: 0.3,
           onContent: (delta) => send({ type: "delta", text: delta }),
@@ -61,7 +70,17 @@ export async function POST(req: Request): Promise<Response> {
           },
         });
 
-        await appendChatMessage(user.id, "assistant", result.finalText);
+        // Don't persist empty/whitespace-only assistant turns — they'd poison
+        // the next turn's history (see the empty-message-filter above for why).
+        const trimmed = result.finalText.trim();
+        if (trimmed) {
+          await appendChatMessage(user.id, "assistant", result.finalText);
+        } else {
+          console.warn(
+            `[chat] not persisting empty assistant turn (would corrupt history). ` +
+              `iterations=${result.iterations} tool_calls=${result.toolCalls.length}`,
+          );
+        }
         console.log(
           `[chat] tool-loop iterations=${result.iterations} tool_calls=${result.toolCalls.length}`,
         );

@@ -82,8 +82,15 @@ export const WIKI_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "wiki_list_by_type",
       description:
-        "List all wiki pages of a given type (slug + title only). Useful when you want to enumerate everything in a " +
-        "category (e.g., all entities, all concepts).",
+        "List all wiki pages of a given type. Returns slug + title + a one-line summary per page (extracted from " +
+        "frontmatter or the page's '## Summary' section). This is your primary 'browse what exists' tool — call it " +
+        "for one or more types when you need to discover what the wiki covers. Page types: " +
+        "'source' = authoritative top-level overviews / READMEs (use for landscape and 'what is OpenG2P / major " +
+        "modules' questions); " +
+        "'entity' = concrete things (modules, products, services); " +
+        "'concept' = abstract topics; " +
+        "'comparison' = cross-cutting analyses; " +
+        "'playbook' = procedural / phased implementation guides.",
       parameters: {
         type: "object",
         properties: {
@@ -296,7 +303,20 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
 
       if (delta.tool_calls) {
         for (const tc of delta.tool_calls) {
-          const idx = tc.index;
+          // OpenAI's spec includes `index` on every tool_call delta so partial
+          // chunks can be assembled. Gemini's OpenAI-compat layer omits it
+          // (it ships the whole tool call in one chunk instead of streaming
+          // it across deltas). When `index` is missing, prefer to dedupe by
+          // tc.id; fall back to the next available slot.
+          let idx: number;
+          if (typeof tc.index === "number") {
+            idx = tc.index;
+          } else if (tc.id) {
+            const existing = toolAccum.findIndex((t) => t?.id === tc.id);
+            idx = existing >= 0 ? existing : toolAccum.length;
+          } else {
+            idx = toolAccum.length;
+          }
           if (toolAccum[idx] === undefined) {
             toolAccum[idx] = { id: "", name: "", arguments: "" };
           }
@@ -313,7 +333,24 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
       // (we held it back during this iteration to avoid duplicating partials
       // when an iteration also has tool calls).
       finalText = textBuffer;
-      args.onContent(textBuffer);
+      if (!textBuffer) {
+        // Empty content AND no tool calls = the provider returned a vacuous
+        // completion. Most common causes: content filter, safety refusal,
+        // an empty stream from the provider, or rate-limit cut mid-response.
+        // Surface something so the user doesn't see a blank bubble.
+        console.warn(
+          `[runToolLoop] iteration ${iterations}: empty content and no tool_calls. ` +
+            `Provider may have refused or returned an empty completion. ` +
+            `model=${args.model} prior_iterations=${iterations}`,
+        );
+        finalText =
+          "_The model returned an empty response. This often means a safety filter, " +
+          "rate-limit truncation, or a provider hiccup. Try rephrasing the question, " +
+          "or check the server console for [llm] / [chat] log lines._";
+        args.onContent(finalText);
+      } else {
+        args.onContent(textBuffer);
+      }
       break;
     }
 
