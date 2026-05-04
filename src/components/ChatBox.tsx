@@ -86,7 +86,9 @@ export function ChatBox({
       button: "bg-brand-yellow text-brand-black",
     },
     orange: {
-      bubble: "bg-brand-orange text-white",
+      // Bubble uses the lighter shade for softer chat appearance; button keeps
+      // the saturated brand-orange so it stays distinct as a CTA.
+      bubble: "bg-brand-orange-light text-white",
       button: "bg-brand-orange text-white",
     },
   }[accent];

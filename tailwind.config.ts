@@ -14,7 +14,13 @@ const config: Config = {
         brand: {
           yellow: "#F5BB1A",
           black: "#061327",
-          orange: "#F07B1A",
+          // bg-brand-orange       → DEFAULT (saturated, used for buttons / Chat-mode toggle)
+          // bg-brand-orange-light → same hue (~28°), ~10% lighter (62% L vs 52% L)
+          //                          used for chat-message bubbles for a softer look
+          orange: {
+            DEFAULT: "#F07B1A",
+            light: "#F8A85E",
+          },
           magenta: "#88498F",
           grey: "#C4C4C4",
           "grey-light": "#F6F6F6",
