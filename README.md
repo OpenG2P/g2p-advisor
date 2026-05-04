@@ -438,6 +438,32 @@ Steps 4.1–4.3 are the runtime capture layer (advisor-side only). Steps 4.5–4
 1. **Session boundary policy.** What auto-closes a session? Default proposal: idle for 4 hours, plus an explicit "End session" button. Plus: implicit close on project unmount or explicit project close.
 2. **Gap UI placement.** Silent log only? Inline "logged a gap" toast when one fires? Persistent collapsible panel listing all gaps for the project? Default proposal: small toast on fire + collapsible side panel for the cumulative list.
 
+### 6. Section-aware wiki query tool (`wiki_query`) — Karpathy's "qmd" pattern
+
+**Problem:** today the model has only `wiki_search` (substring → 220-char excerpt) and `wiki_get_page` (whole page, truncated at 8K chars). Two known consequences:
+- The 220-char excerpt is too narrow for the model to reliably pick the right page → it loads wrong / extra pages, wasting tool iterations and tokens.
+- `wiki_get_page` returns the whole page even when only one section is relevant — most of the 8K is wasted context.
+
+**Proposal:** add a third tool `wiki_query(query, n?)` that returns the top-N matching **sections** (the smallest `##`/`###` block containing the hit), each with its slug, heading path, and full section body (~500–1.5K tokens typical). Karpathy calls this "qmd" in his LLM-Wiki article — markdown headings as a free, author-curated index, beating both vector chunks and substring excerpts.
+
+**Why it's worth doing:**
+- **Quality up:** model picks from real section content, not a 220-char snippet → better routing decisions; gets coherent authored blocks with heading context.
+- **Cost down:** tool-result tokens drop from ~6K (two full pages) to ~2K (two sections); often eliminates the search→get_page round-trip. Roughly **30–50% reduction on chat-mode token spend**, layered on top of prompt caching.
+- **Model-agnostic:** helps `gpt-4o-mini` today and Sonnet/Haiku tomorrow. Doesn't conflict with the API/model decision.
+- **Cheap to build:** ~1–2 hours. Section splitter (~30 lines), section index built at wiki-load time, one new tool definition + dispatch case, prompt update.
+
+**What it doesn't replace:**
+- `wiki_get_page` stays as fallback for whole-page mental models (e.g., reading a playbook end-to-end).
+- The Phase-1 playbook is still loaded whole via `getPlaybook` — separate path, untouched.
+- Cross-cutting "compare A vs B across the whole wiki" questions still want multiple section pulls.
+
+**Files to touch:**
+- [src/lib/wiki/client.ts](src/lib/wiki/client.ts) — section splitter, section index in `loadAllPages`, `query(text, n)` method.
+- [src/lib/llm/tools.ts](src/lib/llm/tools.ts) — `wiki_query` tool definition + dispatch case.
+- [src/lib/prompts/chat.ts](src/lib/prompts/chat.ts) and [src/lib/prompts/phase1.ts](src/lib/prompts/phase1.ts) — instruct the model to prefer `wiki_query` for narrow lookups; `wiki_get_page` only when a whole-page view is genuinely needed.
+
+**Sequencing:** worth doing BEFORE any model swap, so a future Sonnet-vs-mini comparison measures the model change cleanly rather than conflating it with a tools change.
+
 ## Tech stack (v0.1)
 
 - Next.js 14 (App Router) + TypeScript
