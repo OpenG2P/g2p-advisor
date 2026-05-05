@@ -471,7 +471,7 @@ Steps 4.1–4.3 are the runtime capture layer (advisor-side only). Steps 4.5–4
 
 ### 7. Re-add `wiki/index.md` to system prompts if quality drops
 
-**What changed (2026-05-04 / 2026-05-05):** the inlined `wiki/index.md` was removed from the Chat-mode system prompt (2026-05-04) and then also from the Project-mode system prompt (2026-05-05). It's ~18K tokens — bigger than Groq's free-tier 12K-TPM cap (Chat) and contributed to ~50K-token Project-mode turns that blew past Anthropic Tier-1 TPM rate limits. After the change, both modes discover pages via `wiki_list_by_type` on demand instead.
+**What changed (2026-05-04 / 2026-05-05):** the inlined `wiki/index.md` was removed from the Chat-mode system prompt (2026-05-04) and then also from Project-mode (2026-05-05). `CLAUDE.md` (~5K tokens) was additionally dropped from Project-mode (2026-05-05) — Chat keeps it. Reason: a Project-mode turn was pushing ~50K input tokens, blowing past Anthropic Tier-1 TPM. After all three drops, Project-mode system prompt is ~20K and Chat-mode ~7K. Both modes discover pages via `wiki_list_by_type` on demand instead of from the inlined index. Project mode now redirects "deep" wiki questions ("explain X in detail", "how does Y work", multi-page architecture questions) to Chat mode; brief clarifying questions are still answered inline via wiki tools.
 
 **What "browse-all-pages-at-a-glance" gave us, and what we lost:**
 
@@ -497,7 +497,7 @@ Without it, the model has to:
 - [src/app/api/chat/route.ts](src/app/api/chat/route.ts) — re-destructure `index` from `getContextBundle()` and pass `wikiIndex: index` again.
 - The git history before this commit has the exact snippet.
 
-**Note:** Project-mode still inlines the playbook + Discovery items (which are mode-specific and indispensable to the walkthrough); only `wiki/index.md` was dropped from Project mode. The playbook itself (~14K tokens) plus CLAUDE.md (~5K) plus prompt boilerplate + tool defs still gives a Project-mode system prompt of ~25K tokens — fits within Anthropic Tier-1 30K TPM with no headroom for history. Once the Anthropic account auto-promotes to Tier 2 (~80K TPM), `PROJECT_MODEL` can be flipped from Haiku back to `claude-sonnet-4-6` and `wiki/index.md` could be re-inlined for richer page discovery.
+**Note:** Project-mode still inlines the full playbook + Discovery items (which are mode-specific and indispensable to the walkthrough); both `wiki/index.md` and `CLAUDE.md` are now dropped from Project mode. The playbook itself (~14K tokens) plus prompt boilerplate + tool defs gives a Project-mode system prompt of ~20K tokens. Once the Anthropic account is on Tier 2+, `PROJECT_MODEL` can be flipped from Haiku back to `claude-sonnet-4-6` and `CLAUDE.md` (and optionally `wiki/index.md`) could be re-inlined for richer routing of clarifying questions inside Project mode — but as of now those are deliberately deferred to Chat mode via the rule-8b redirect.
 
 ### 8. Add an "Agent Guidance" section to `g2p-wiki/CLAUDE.md` (Karpathy-style agent.md pattern)
 

@@ -84,16 +84,16 @@ export async function streamPhase1Turn(args: {
   const phase1 = phases.find((p) => p.phase === 1);
   const discovery: DiscoveryItem[] = phase1?.discovery ?? [];
 
-  // wiki/index.md (~18K tokens) is intentionally NOT loaded — model uses
-  // wiki_list_by_type to discover pages on demand. See README TODO #7.
-  const { claudeMd } = await wiki.getContextBundle();
+  // wiki/index.md (~18K) and CLAUDE.md (~5K) are intentionally NOT loaded
+  // for Project mode — the playbook itself anchors the walkthrough, and
+  // brief clarifying questions are handled via wiki_* tools. Deep wiki
+  // questions are redirected to Chat mode. See README TODO #7.
 
   const system = phase1SystemPrompt({
     projectName: project.name,
     workingCase: project.working_case,
     discovery,
     playbookText: playbookPage.body,
-    claudeMd,
   });
 
   // For a regular turn: persist the user's message before LLM call so it's
