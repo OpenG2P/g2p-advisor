@@ -14,8 +14,8 @@ import { currentUser } from "@/lib/auth";
 import { getLLM } from "@/lib/llm";
 import { chatSystemPrompt } from "@/lib/prompts/chat";
 import { appendChatMessage, listChatMessages } from "@/lib/services/messages";
-import { getWikiClient } from "@/lib/wiki/client";
 import { runToolLoop } from "@/lib/llm/tools";
+import { appendContentGap } from "@/lib/services/contentGaps";
 import type { StreamChunk } from "@/lib/types";
 
 export async function GET(): Promise<Response> {
@@ -30,11 +30,10 @@ export async function POST(req: Request): Promise<Response> {
   const content = (body.content ?? "").trim();
   if (!content) return NextResponse.json({ error: "content is required" }, { status: 400 });
 
-  const wiki = getWikiClient();
-  // wiki/index.md (~18K tokens) is intentionally NOT inlined — model uses
-  // wiki_list_by_type to discover pages on demand. See README TODO #7.
-  const { claudeMd } = await wiki.getContextBundle();
-  const system = chatSystemPrompt({ claudeMd });
+  // System prompt is intentionally minimal. CLAUDE.md and wiki/index.md are
+  // NOT inlined — the model discovers via tools. See chatSystemPrompt() for
+  // the design rationale.
+  const system = chatSystemPrompt();
 
   await appendChatMessage(user.id, "user", content);
   const history = await listChatMessages(user.id, 100);
@@ -58,6 +57,7 @@ export async function POST(req: Request): Promise<Response> {
 
       try {
         const llm = getLLM("chat");
+        const userIdentity = user.email ?? user.name ?? user.id;
         const result = await runToolLoop({
           client: llm.client,
           model: llm.model,
@@ -68,6 +68,15 @@ export async function POST(req: Request): Promise<Response> {
             // Server-side log only; not surfaced to the client UI in v0.2.
             console.log(`[chat] tool_call ${obs.name} args=${JSON.stringify(obs.arguments)}`);
           },
+          gapWriter: {
+            onFlagGap: async (gap) => {
+              await appendContentGap({ ...gap, user_identity: userIdentity });
+            },
+          },
+          // Force the model to call a wiki tool on the first iteration —
+          // smaller models (Haiku, Gemini Flash) skip retrieval otherwise
+          // even when the prompt mandates it. See chatSystemPrompt() docstring.
+          forceToolOnFirstIteration: true,
         });
 
         // Don't persist empty/whitespace-only assistant turns — they'd poison

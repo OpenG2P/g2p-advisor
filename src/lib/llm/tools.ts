@@ -188,6 +188,17 @@ export interface RecordingContext {
   onPhaseComplete: (phase: number) => Promise<void>;
 }
 
+/** Side-effect callback for the Chat-mode `flag_wiki_gap` tool. When provided,
+ *  the tool is added to the model's tool list and dispatched to onFlagGap. */
+export interface GapWriterContext {
+  onFlagGap: (gap: {
+    topic: string;
+    user_question: string;
+    what_wiki_says: string;
+    what_would_help: string;
+  }) => Promise<void>;
+}
+
 export interface RunToolLoopArgs {
   client: OpenAI;
   model: string;
@@ -204,6 +215,16 @@ export interface RunToolLoopArgs {
   /** When provided, exposes record_discovery_answer + phase_complete as tools
    *  the model can call instead of emitting fenced text tags. */
   recording?: RecordingContext;
+  /** When provided, exposes flag_wiki_gap as a tool. Chat mode uses this; the
+   *  prompt instructs the model to ASK the user before calling. */
+  gapWriter?: GapWriterContext;
+  /** When true, forces the model to invoke a tool on the FIRST iteration of
+   *  this turn (`tool_choice: "required"`). Subsequent iterations revert to
+   *  `"auto"` so the model can produce its final answer. Used by Chat mode
+   *  to guarantee retrieval before the model is allowed to reply — without
+   *  this, smaller models (Haiku, Gemini Flash) often skip tool use entirely
+   *  even when the prompt mandates searching first. */
+  forceToolOnFirstIteration?: boolean;
 }
 
 const RECORDING_TOOLS: ChatCompletionTool[] = [
@@ -256,6 +277,50 @@ const RECORDING_TOOLS: ChatCompletionTool[] = [
   },
 ];
 
+const GAP_WRITER_TOOLS: ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "flag_wiki_gap",
+      description:
+        "Record a content gap — a topic the user asked about that the wiki doesn't currently cover. " +
+        "Only call this AFTER the user has explicitly confirmed they want it flagged ('yes, please flag it'). " +
+        "Never call without that confirmation. The tool appends a structured entry to a markdown file the " +
+        "documentation maintainers review.",
+      parameters: {
+        type: "object",
+        properties: {
+          topic: {
+            type: "string",
+            description:
+              "Short topic name in title-case noun phrase form (e.g., 'Fayda national ID integration', " +
+              "'ODK form templates for standard registries'). Used as the gap's identifier.",
+          },
+          user_question: {
+            type: "string",
+            description: "The user's verbatim or near-verbatim question that surfaced the gap.",
+          },
+          what_wiki_says: {
+            type: "string",
+            description:
+              "What the wiki DOES cover on this topic, in one sentence. Be specific about which page(s) " +
+              "you checked, e.g. 'Generic OIDC pattern via eSignet on [[concept-identity-resolution]]; no " +
+              "Fayda-specific guidance.' If literally nothing was found, say 'no relevant page found'.",
+          },
+          what_would_help: {
+            type: "string",
+            description:
+              "One sentence describing what specific content would close the gap, e.g. 'Country-specific " +
+              "MOSIP/Fayda integration guide with concrete config examples.'",
+          },
+        },
+        required: ["topic", "user_question", "what_wiki_says", "what_would_help"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+
 export interface RunToolLoopResult {
   finalText: string;
   iterations: number;
@@ -273,7 +338,9 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
   const maxIters = args.maxIterations ?? MAX_ITERATIONS;
   const temperature = args.temperature ?? 0.2;
   const observed: ToolCallObservation[] = [];
-  const tools = args.recording ? [...WIKI_TOOLS, ...RECORDING_TOOLS] : WIKI_TOOLS;
+  const tools: ChatCompletionTool[] = [...WIKI_TOOLS];
+  if (args.recording) tools.push(...RECORDING_TOOLS);
+  if (args.gapWriter) tools.push(...GAP_WRITER_TOOLS);
 
   let finalText = "";
   let iterations = 0;
@@ -281,11 +348,17 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
   for (let i = 0; i < maxIters; i++) {
     iterations = i + 1;
 
+    // First iteration: optionally force a tool call so the model can't skip
+    // retrieval. Subsequent iterations revert to auto so the model can write
+    // its final answer.
+    const toolChoice =
+      i === 0 && args.forceToolOnFirstIteration ? "required" : "auto";
+
     const stream = await args.client.chat.completions.create({
       model: args.model,
       messages,
       tools,
-      tool_choice: "auto",
+      tool_choice: toolChoice,
       stream: true,
       temperature,
     });
@@ -368,7 +441,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
 
     // Execute each tool and append its result as a tool message.
     for (const t of toolAccum) {
-      const result = await dispatchTool(t.name, t.arguments, args.recording);
+      const result = await dispatchTool(t.name, t.arguments, args.recording, args.gapWriter);
       const preview = result.length > 200 ? `${result.slice(0, 200)}…` : result;
       const obs: ToolCallObservation = {
         name: t.name,
@@ -411,6 +484,7 @@ async function dispatchTool(
   name: string,
   argsJson: string,
   recording?: RecordingContext,
+  gapWriter?: GapWriterContext,
 ): Promise<string> {
   let parsed: Record<string, unknown>;
   try {
@@ -442,6 +516,24 @@ async function dispatchTool(
       }
       await recording.onPhaseComplete(phase);
       return JSON.stringify({ ok: true, phaseCompleted: phase });
+    }
+
+    if (name === "flag_wiki_gap") {
+      if (!gapWriter) {
+        return JSON.stringify({ error: "flag_wiki_gap is not enabled in this context" });
+      }
+      const topic = String(parsed.topic ?? "").trim();
+      const user_question = String(parsed.user_question ?? "").trim();
+      const what_wiki_says = String(parsed.what_wiki_says ?? "").trim();
+      const what_would_help = String(parsed.what_would_help ?? "").trim();
+      if (!topic || !user_question || !what_wiki_says || !what_would_help) {
+        return JSON.stringify({
+          error:
+            "all of topic, user_question, what_wiki_says, what_would_help are required and must be non-empty",
+        });
+      }
+      await gapWriter.onFlagGap({ topic, user_question, what_wiki_says, what_would_help });
+      return JSON.stringify({ ok: true, flagged: { topic } });
     }
 
     if (name === "wiki_get_page") {
