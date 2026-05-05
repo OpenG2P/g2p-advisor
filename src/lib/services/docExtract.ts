@@ -37,6 +37,10 @@ export interface ExtractResult {
   summary: string;
   /** Unrecognised text that didn't map to any Discovery item, if any. */
   notes?: string;
+  /** Contradictions detected during extraction (LLM-flagged, not auto-resolved).
+   *  Items in `high`-severity contradictions are deliberately NOT recorded so
+   *  the implementer can resolve before any working_case write. */
+  contradictions?: ExtractedContradiction[];
 }
 
 type FileKind = "pdf" | "docx" | "xlsx" | "text";
@@ -92,6 +96,7 @@ async function extractText(kind: FileKind, buffer: Buffer): Promise<string> {
 }
 
 const RECORD_FENCE_RE = /```g2p-advisor:record\s*([\s\S]*?)```/g;
+const CONTRADICTION_FENCE_RE = /```g2p-advisor:contradiction\s*([\s\S]*?)```/g;
 
 function buildSystemPrompt(args: {
   projectName: string;
@@ -131,21 +136,62 @@ function buildSystemPrompt(args: {
     `  ID we verify against" answers \`has_foundational_id = true\` AND`,
     `  \`foundational_id_name = "Aadhaar"\`. You do not need an explicit`,
     `  "do you have a foundational ID? yes" sentence.`,
-    `- BUT — if the document only hints, contradicts itself, or you'd be guessing,`,
-    `  leave the item out. Better to surface the gap than to invent.`,
+    `- BUT — if the document only hints OR you'd be guessing, leave the item out.`,
+    `  Better to surface the gap than to invent. (Contradictions are different —`,
+    `  see below.)`,
     `- Tabular data (Excel sheets) often carries structured answers in cell`,
     `  pairs ("ID system: Aadhaar", "Approver workflow: 2-stage"). Extract them.`,
     ``,
+    `CONTRADICTIONS — flag, don't silently pick:`,
+    ``,
+    `When you find that the document gives DIFFERENT values for the same Discovery`,
+    `item in different places (internal contradiction), OR when the document's`,
+    `value DIFFERS from a value already present in working_case (vs_working_case`,
+    `contradiction), emit a fenced JSON contradiction tag — DO NOT just pick one`,
+    `value silently:`,
+    ``,
+    "    ```g2p-advisor:contradiction",
+    `    {`,
+    `      "kind": "internal" | "vs_working_case",`,
+    `      "items_affected": ["<discovery_item_id>", ...],`,
+    `      "claim_a": { "source": "<where in doc>", "value": <value> },`,
+    `      "claim_b": { "source": "<where in doc OR working_case>", "value": <value> },`,
+    `      "severity": "high" | "medium" | "low",`,
+    `      "suggested_resolution": "<one sentence telling the user what to do>"`,
+    `    }`,
+    "    ```",
+    ``,
+    `Severity rubric:`,
+    `- HIGH = required item, values directly conflict, no clear winner. Recording`,
+    `  either could be wrong. Example: country = "Ethiopia" on page 3 but "Kenya"`,
+    `  on page 5; or working_case has functional_id_length=12 and the new doc says 10.`,
+    `- MEDIUM = ambiguity / approximation conflict where you have a reasonable best`,
+    `  guess. Example: "approximately 500K" vs "exactly 487,000" → record 487,000`,
+    `  but flag for review.`,
+    `- LOW = wording / unit drift; either value lands in the right place.`,
+    ``,
+    `Recording policy when there is a contradiction:`,
+    `- HIGH severity → DO NOT emit a record tag for the affected item(s). The user`,
+    `  must resolve the conflict before we save anything. Emit ONLY the contradiction`,
+    `  tag.`,
+    `- MEDIUM severity → emit a record tag with your best-guess value AND the`,
+    `  contradiction tag. The runtime will mark the record as needs-review.`,
+    `- LOW severity → emit a record tag normally; emit the contradiction tag only`,
+    `  if the disagreement is worth surfacing.`,
+    ``,
     `Rules:`,
-    `- Do NOT re-record items already in working_case below — even if the doc`,
-    `  also covers them.`,
+    `- Do NOT re-record items already in working_case if the value matches; just`,
+    `  skip silently. (Different values trigger the vs_working_case contradiction`,
+    `  flow above — never silently overwrite.)`,
     `- For conditional follow-ups, only record them if the parent answer is`,
     `  satisfied (either already captured or being captured in this pass).`,
-    `- After all the record tags, write a SHORT human-readable summary (3-6`,
-    `  sentences) of what you captured AND what the document partially or`,
-    `  ambiguously addressed but you didn't record. Group by area; do NOT list`,
-    `  every item. End by naming any 2-3 highest-value Discovery areas the`,
-    `  document did NOT cover, so the user knows what to follow up on.`,
+    `- After all the record + contradiction tags, write a SHORT human-readable`,
+    `  summary (3-6 sentences) of what you captured AND what the document partially`,
+    `  or ambiguously addressed but you didn't record. If contradictions were found,`,
+    `  call them out clearly: "I found N contradictions — please review them below`,
+    `  and tell me which value is correct." Group by area; do NOT list every item.`,
+    `  End by naming any 2-3 highest-value Discovery areas the document did NOT`,
+    `  cover, so the user knows what to follow up on.`,
     ``,
     `=========== ALREADY-CAPTURED working_case ===========`,
     captured || "(empty)",
@@ -160,6 +206,15 @@ interface ExtractedTag {
   value: unknown;
 }
 
+export interface ExtractedContradiction {
+  kind: "internal" | "vs_working_case" | string;
+  items_affected: string[];
+  claim_a: { source: string; value: unknown };
+  claim_b: { source: string; value: unknown };
+  severity: "high" | "medium" | "low" | string;
+  suggested_resolution: string;
+}
+
 function parseRecordTags(text: string): { tags: ExtractedTag[]; remaining: string } {
   const tags: ExtractedTag[] = [];
   for (const m of text.matchAll(RECORD_FENCE_RE)) {
@@ -172,6 +227,47 @@ function parseRecordTags(text: string): { tags: ExtractedTag[]; remaining: strin
   }
   const remaining = text.replace(RECORD_FENCE_RE, "").trim();
   return { tags, remaining };
+}
+
+function parseContradictionTags(text: string): {
+  contradictions: ExtractedContradiction[];
+  remaining: string;
+} {
+  const contradictions: ExtractedContradiction[] = [];
+  for (const m of text.matchAll(CONTRADICTION_FENCE_RE)) {
+    try {
+      const raw = JSON.parse(m[1].trim()) as Partial<ExtractedContradiction> & {
+        items_affected?: unknown;
+      };
+      const items = Array.isArray(raw.items_affected)
+        ? raw.items_affected.filter((s): s is string => typeof s === "string")
+        : [];
+      if (items.length === 0) continue;
+      contradictions.push({
+        kind: typeof raw.kind === "string" ? raw.kind : "internal",
+        items_affected: items,
+        claim_a: raw.claim_a ?? { source: "(unspecified)", value: null },
+        claim_b: raw.claim_b ?? { source: "(unspecified)", value: null },
+        severity: typeof raw.severity === "string" ? raw.severity.toLowerCase() : "medium",
+        suggested_resolution:
+          typeof raw.suggested_resolution === "string" ? raw.suggested_resolution : "",
+      });
+    } catch {
+      // skip malformed
+    }
+  }
+  const remaining = text.replace(CONTRADICTION_FENCE_RE, "").trim();
+  return { contradictions, remaining };
+}
+
+function formatContradictionForUI(c: ExtractedContradiction): string {
+  const items = c.items_affected.map((id) => `\`${id}\``).join(", ");
+  const sevBadge =
+    c.severity === "high" ? "⚠️ HIGH" : c.severity === "medium" ? "MEDIUM" : "low";
+  const a = `**${c.claim_a.source}** says \`${JSON.stringify(c.claim_a.value)}\``;
+  const b = `**${c.claim_b.source}** says \`${JSON.stringify(c.claim_b.value)}\``;
+  const resolution = c.suggested_resolution ? `\n  - _Suggested:_ ${c.suggested_resolution}` : "";
+  return `- **${sevBadge}** on ${items}\n  - ${a}\n  - ${b}${resolution}`;
 }
 
 export async function extractRequirementsFromDoc(args: {
@@ -236,24 +332,98 @@ export async function extractRequirementsFromDoc(args: {
   });
   const responseText = completion.choices[0]?.message?.content ?? "";
 
-  const { tags, remaining } = parseRecordTags(responseText);
+  // Parse contradictions FIRST so we know which item ids to gate from
+  // recording. The contradiction tags survive the strip; record tags do too.
+  // Both regexes are run on the original responseText.
+  const { contradictions } = parseContradictionTags(responseText);
+  const { tags, remaining: prelimRemaining } = parseRecordTags(responseText);
+
+  // Items that appear in any HIGH-severity contradiction must NOT be auto-
+  // recorded — the implementer needs to resolve which value is correct first.
+  const blockedFromRecording = new Set<string>();
+  for (const c of contradictions) {
+    if (c.severity === "high") {
+      for (const id of c.items_affected) blockedFromRecording.add(id);
+    }
+  }
+
   const captured: Record<string, unknown> = {};
+  const skippedDueToContradiction: string[] = [];
+  const skippedDueToWorkingCaseMatch: string[] = [];
   for (const t of tags) {
-    // Skip items already in working_case (defensive — the prompt says skip,
-    // but we double-check).
-    if (Object.prototype.hasOwnProperty.call(args.workingCase, t.id)) continue;
+    if (blockedFromRecording.has(t.id)) {
+      skippedDueToContradiction.push(t.id);
+      continue;
+    }
+    // Defensive: same value already in working_case → silent skip. Different
+    // value should have triggered a vs_working_case contradiction (handled
+    // above); a record arriving without a contradiction means the LLM
+    // decided the values match.
+    if (Object.prototype.hasOwnProperty.call(args.workingCase, t.id)) {
+      skippedDueToWorkingCaseMatch.push(t.id);
+      continue;
+    }
     await setWorkingCaseValue(args.userId, args.projectId, t.id, t.value);
     captured[t.id] = t.value;
   }
 
-  const summary = remaining ||
-    (Object.keys(captured).length > 0
-      ? `Extracted ${Object.keys(captured).length} answer(s) from \`${args.fileName}\`.`
-      : `I scanned \`${args.fileName}\` but didn't find anything that maps to current Discovery items.`);
+  // Strip both tag types from the prose summary (the user shouldn't see the
+  // raw tags — only the formatted contradictions list we add below).
+  const proseSummary = prelimRemaining.replace(CONTRADICTION_FENCE_RE, "").trim();
+
+  // Build the final summary: prose + an explicit contradictions block (if any).
+  const summaryParts: string[] = [];
+  summaryParts.push(
+    proseSummary ||
+      (Object.keys(captured).length > 0
+        ? `Extracted ${Object.keys(captured).length} answer(s) from \`${args.fileName}\`.`
+        : `I scanned \`${args.fileName}\` but didn't find anything that maps to current Discovery items.`),
+  );
+  if (contradictions.length > 0) {
+    const high = contradictions.filter((c) => c.severity === "high");
+    const med = contradictions.filter((c) => c.severity === "medium");
+    const low = contradictions.filter((c) => c.severity === "low");
+    summaryParts.push("");
+    summaryParts.push(`---`);
+    summaryParts.push(
+      `**Contradictions found (${contradictions.length}).** ` +
+        (high.length > 0
+          ? `${high.length} HIGH-severity item(s) were NOT recorded — please tell me which value is correct in your next reply.`
+          : `Please review and confirm.`),
+    );
+    if (high.length > 0) {
+      summaryParts.push("");
+      summaryParts.push(`**High severity (not recorded):**`);
+      for (const c of high) summaryParts.push(formatContradictionForUI(c));
+    }
+    if (med.length > 0) {
+      summaryParts.push("");
+      summaryParts.push(`**Medium severity (recorded best guess; flagged for review):**`);
+      for (const c of med) summaryParts.push(formatContradictionForUI(c));
+    }
+    if (low.length > 0) {
+      summaryParts.push("");
+      summaryParts.push(`**Low severity (recorded; FYI):**`);
+      for (const c of low) summaryParts.push(formatContradictionForUI(c));
+    }
+  }
+  const summary = summaryParts.join("\n");
+
+  console.log(
+    `[docExtract] file=${args.fileName} project=${args.projectId} ` +
+      `recorded=${Object.keys(captured).length} ` +
+      `skipped_contradiction=${skippedDueToContradiction.length} ` +
+      `skipped_existing=${skippedDueToWorkingCaseMatch.length} ` +
+      `contradictions=${contradictions.length} ` +
+      `(high=${contradictions.filter((c) => c.severity === "high").length}, ` +
+      `medium=${contradictions.filter((c) => c.severity === "medium").length}, ` +
+      `low=${contradictions.filter((c) => c.severity === "low").length})`,
+  );
 
   return {
     capturedCount: Object.keys(captured).length,
     captured,
     summary,
+    contradictions: contradictions.length > 0 ? contradictions : undefined,
   };
 }
