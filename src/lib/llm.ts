@@ -1,18 +1,19 @@
 /**
  * Multi-provider LLM client factory.
  *
- * All providers reached through the OpenAI SDK — Groq and Gemini both expose
- * OpenAI-compatible endpoints, so we just override baseURL:
- *   - "openai"  → api.openai.com,                                  default model: OPENAI_MODEL or gpt-4o-mini
- *   - "groq"    → api.groq.com/openai/v1,                          default model: GROQ_MODEL   or llama-3.3-70b-versatile
- *   - "gemini"  → generativelanguage.googleapis.com/v1beta/openai, default model: GEMINI_MODEL or gemini-2.5-flash
+ * All providers reached through the OpenAI SDK — Groq, Gemini, and Anthropic
+ * all expose OpenAI-compatible endpoints, so we just override baseURL:
+ *   - "openai"     → api.openai.com,                                  default model: OPENAI_MODEL    or gpt-4o-mini
+ *   - "groq"       → api.groq.com/openai/v1,                          default model: GROQ_MODEL      or llama-3.3-70b-versatile
+ *   - "gemini"     → generativelanguage.googleapis.com/v1beta/openai, default model: GEMINI_MODEL    or gemini-2.5-flash
+ *   - "anthropic"  → api.anthropic.com/v1,                            default model: ANTHROPIC_MODEL or claude-sonnet-4-6
  *
  * Per-mode selection (so Chat-mode and Project-mode can run different
- * provider/model combos — the typical setup is e.g. gemini+flash for chat,
- * openai+gpt-4o for project):
+ * provider/model combos — the recommended setup for serious project work is
+ * gemini+flash for chat, anthropic+sonnet for project):
  *
- *   CHAT_PROVIDER=openai|groq|gemini    (default: openai)
- *   PROJECT_PROVIDER=openai|groq|gemini (default: openai)
+ *   CHAT_PROVIDER=openai|groq|gemini|anthropic    (default: openai)
+ *   PROJECT_PROVIDER=openai|groq|gemini|anthropic (default: openai)
  *
  *   CHAT_MODEL=...                      (optional — overrides provider default for chat)
  *   PROJECT_MODEL=...                   (optional — overrides provider default for project)
@@ -21,6 +22,7 @@
  *   OPENAI_API_KEY=sk-...               (required if any mode uses openai)
  *   GROQ_API_KEY=gsk_...                (required if any mode uses groq)
  *   GEMINI_API_KEY=...                  (required if any mode uses gemini)
+ *   ANTHROPIC_API_KEY=sk-ant-...        (required if any mode uses anthropic)
  *
  * docExtract shares the "project" config since it operates on project data.
  */
@@ -28,7 +30,7 @@
 import "server-only";
 import OpenAI from "openai";
 
-export type LLMProvider = "openai" | "groq" | "gemini";
+export type LLMProvider = "openai" | "groq" | "gemini" | "anthropic";
 export type LLMMode = "chat" | "project";
 
 export interface LLMConfig {
@@ -39,8 +41,12 @@ export interface LLMConfig {
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/";
+// Anthropic exposes an OpenAI-compatible chat-completions endpoint at this URL.
+// Auth uses the standard `Authorization: Bearer <key>` header that the OpenAI
+// SDK sends. See https://docs.anthropic.com/en/api/openai-sdk
+const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/";
 
-const VALID_PROVIDERS: readonly LLMProvider[] = ["openai", "groq", "gemini"];
+const VALID_PROVIDERS: readonly LLMProvider[] = ["openai", "groq", "gemini", "anthropic"];
 
 const globalForLLM = globalThis as unknown as {
   _llmClients?: Map<LLMProvider, OpenAI>;
@@ -71,6 +77,14 @@ function clientFor(provider: LLMProvider): OpenAI {
       );
     }
     client = new OpenAI({ apiKey, baseURL: GEMINI_BASE_URL });
+  } else if (provider === "anthropic") {
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "ANTHROPIC_API_KEY is not set. Required when CHAT_PROVIDER or PROJECT_PROVIDER is 'anthropic'.",
+      );
+    }
+    client = new OpenAI({ apiKey, baseURL: ANTHROPIC_BASE_URL });
   } else {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
@@ -94,6 +108,7 @@ function modelForMode(mode: LLMMode, provider: LLMProvider): string {
   if (override) return override;
   if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
   if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+  if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
   return process.env.OPENAI_MODEL ?? "gpt-4o-mini";
 }
 
