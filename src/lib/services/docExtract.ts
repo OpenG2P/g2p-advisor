@@ -1,11 +1,11 @@
 /**
  * Extract plain text from an uploaded requirements document and use the LLM
  * to map any Discovery item answers it contains into the project's
- * working_case. Supports PDF, DOCX, TXT, MD.
+ * working_case. Supports PDF, DOCX, XLSX, TXT, MD.
  *
  * The flow:
  *   1. Read raw file buffer (already in memory — Next.js multipart parsing).
- *   2. Convert to plain text via pdf-parse / mammoth / utf-8 decode.
+ *   2. Convert to plain text via pdf-parse / mammoth / xlsx / utf-8 decode.
  *   3. Call OpenAI with a system prompt that includes the playbook's
  *      Discovery items and instructs the model to emit g2p-advisor:record
  *      tags for every answer it can extract from the doc.
@@ -22,6 +22,7 @@ import "server-only";
 // @ts-expect-error — no type defs for the deep path
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import mammoth from "mammoth";
+import * as XLSX from "xlsx";
 import { getLLM } from "../llm";
 import { getWikiClient } from "../wiki/client";
 import { parsePlaybook } from "../wiki/playbook";
@@ -38,24 +39,44 @@ export interface ExtractResult {
   notes?: string;
 }
 
-const MIME_HANDLERS: Record<string, "pdf" | "docx" | "text"> = {
+type FileKind = "pdf" | "docx" | "xlsx" | "text";
+
+const MIME_HANDLERS: Record<string, FileKind> = {
   "application/pdf": "pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/msword": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-excel": "xlsx",
+  "text/csv": "xlsx",
   "text/plain": "text",
   "text/markdown": "text",
 };
 
-function kindForFile(name: string, mime: string): "pdf" | "docx" | "text" | null {
+function kindForFile(name: string, mime: string): FileKind | null {
   if (MIME_HANDLERS[mime]) return MIME_HANDLERS[mime];
   const lower = name.toLowerCase();
   if (lower.endsWith(".pdf")) return "pdf";
   if (lower.endsWith(".docx") || lower.endsWith(".doc")) return "docx";
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".csv")) return "xlsx";
   if (lower.endsWith(".txt") || lower.endsWith(".md")) return "text";
   return null;
 }
 
-async function extractText(kind: "pdf" | "docx" | "text", buffer: Buffer): Promise<string> {
+/** Convert each non-empty sheet to a labelled CSV-like block, concatenated. */
+function xlsxToText(buffer: Buffer): string {
+  const wb = XLSX.read(buffer, { type: "buffer" });
+  const blocks: string[] = [];
+  for (const sheetName of wb.SheetNames) {
+    const sheet = wb.Sheets[sheetName];
+    if (!sheet) continue;
+    const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false }).trim();
+    if (!csv) continue;
+    blocks.push(`### Sheet: ${sheetName}\n${csv}`);
+  }
+  return blocks.join("\n\n");
+}
+
+async function extractText(kind: FileKind, buffer: Buffer): Promise<string> {
   if (kind === "pdf") {
     const result = await pdfParse(buffer);
     return result.text;
@@ -63,6 +84,9 @@ async function extractText(kind: "pdf" | "docx" | "text", buffer: Buffer): Promi
   if (kind === "docx") {
     const result = await mammoth.extractRawText({ buffer });
     return result.value;
+  }
+  if (kind === "xlsx") {
+    return xlsxToText(buffer);
   }
   return buffer.toString("utf8");
 }
@@ -79,10 +103,16 @@ function buildSystemPrompt(args: {
     .join("\n");
   return [
     `You are extracting Phase 1 (Requirements Analysis) Discovery item answers`,
-    `from an uploaded requirements document for project "${args.projectName}".`,
+    `from an uploaded document for project "${args.projectName}".`,
     ``,
-    `For EVERY Discovery item below where the document clearly answers the`,
-    `question, emit a fenced JSON record tag at the START of your reply:`,
+    `The document may be ANY shape — a structured requirements spec, a meeting`,
+    `transcript, an email thread, an Excel sheet of fields, scattered notes.`,
+    `Your job is to extract every Discovery item answer it contains, no matter`,
+    `how the information is presented. Read the whole document end to end before`,
+    `you decide.`,
+    ``,
+    `For EVERY Discovery item below where the document supports an answer,`,
+    `emit a fenced JSON record tag at the START of your reply:`,
     ``,
     "    ```g2p-advisor:record",
     `    {"id": "<discovery_item_id>", "value": <typed-value>}`,
@@ -92,16 +122,30 @@ function buildSystemPrompt(args: {
     `(string for text/prose; number for number; boolean for boolean; array for`,
     `list; object for classification).`,
     ``,
+    `EVIDENCE THRESHOLD — important:`,
+    `- The document does NOT have to use the same wording as the Discovery item.`,
+    `  Map by meaning. Example: a meeting note saying "we'll start with about`,
+    `  500k records, growing to 2M in five years" answers BOTH \`record_scale_current\``,
+    `  AND \`record_scale_5_year_estimate\`.`,
+    `- Inferred answers from clear context are FINE. Example: "Aadhaar will be the`,
+    `  ID we verify against" answers \`has_foundational_id = true\` AND`,
+    `  \`foundational_id_name = "Aadhaar"\`. You do not need an explicit`,
+    `  "do you have a foundational ID? yes" sentence.`,
+    `- BUT — if the document only hints, contradicts itself, or you'd be guessing,`,
+    `  leave the item out. Better to surface the gap than to invent.`,
+    `- Tabular data (Excel sheets) often carries structured answers in cell`,
+    `  pairs ("ID system: Aadhaar", "Approver workflow: 2-stage"). Extract them.`,
+    ``,
     `Rules:`,
-    `- Do NOT invent values. If the document doesn't unambiguously answer an`,
-    `  item, leave it out.`,
     `- Do NOT re-record items already in working_case below — even if the doc`,
     `  also covers them.`,
     `- For conditional follow-ups, only record them if the parent answer is`,
     `  satisfied (either already captured or being captured in this pass).`,
-    `- After all the record tags, write a SHORT human-readable summary (2-4`,
-    `  sentences) of what you captured and any notable items the document`,
-    `  did NOT answer. Do NOT list every item — group by area.`,
+    `- After all the record tags, write a SHORT human-readable summary (3-6`,
+    `  sentences) of what you captured AND what the document partially or`,
+    `  ambiguously addressed but you didn't record. Group by area; do NOT list`,
+    `  every item. End by naming any 2-3 highest-value Discovery areas the`,
+    `  document did NOT cover, so the user knows what to follow up on.`,
     ``,
     `=========== ALREADY-CAPTURED working_case ===========`,
     captured || "(empty)",
@@ -142,7 +186,7 @@ export async function extractRequirementsFromDoc(args: {
   const kind = kindForFile(args.fileName, args.fileMime);
   if (!kind) {
     throw new Error(
-      `Unsupported file type: ${args.fileName} (${args.fileMime}). Supported: PDF, DOCX, TXT, MD.`,
+      `Unsupported file type: ${args.fileName} (${args.fileMime}). Supported: PDF, DOCX, XLSX, CSV, TXT, MD.`,
     );
   }
 

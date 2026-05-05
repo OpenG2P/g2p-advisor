@@ -3,7 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Paperclip } from "lucide-react";
+import { Download, Paperclip } from "lucide-react";
 import type { MessageDTO, StreamChunk } from "@/lib/types";
 
 export interface ChatBoxProps {
@@ -40,20 +40,63 @@ interface BubbleProps {
 }
 
 /**
+ * Trigger a browser download of plain text as a .txt file. Uses a transient
+ * blob URL — no server round-trip, no persistence beyond the user's download.
+ */
+function downloadTextAsFile(text: string, filename: string): void {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // Defer revoke so Safari has a chance to start the download before the URL
+  // is invalidated.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
  * Memoised bubble. Without this, every keystroke in the input box re-renders
  * every bubble in the list and re-invokes ReactMarkdown on each — which makes
  * typing feel laggy as message history grows.
  */
 const MessageBubble = memo(function MessageBubble({ message, bubbleClass }: BubbleProps): JSX.Element {
   const stripped = message.content.replace(TAG_STRIP_RE, "").trim();
+  // Show download only on completed assistant messages with non-trivial
+  // content. User messages download is unhelpful (the user typed it); empty
+  // or in-flight streams have nothing to save.
+  const canDownload =
+    message.role === "assistant" && !message.streaming && stripped.length > 40;
+
+  function handleDownload(): void {
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:T]/g, "-")
+      .replace(/\..+$/, "");
+    downloadTextAsFile(stripped, `advisor-message-${stamp}.txt`);
+  }
+
   return (
     <div className={message.role === "user" ? "flex justify-end" : "flex justify-start"}>
-      <div className={`max-w-2xl rounded-lg px-4 py-2 ${bubbleClass}`}>
+      <div className={`group relative max-w-2xl rounded-lg px-4 py-2 ${bubbleClass}`}>
         <div className="prose-chat">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {stripped || (message.streaming ? "…" : "")}
           </ReactMarkdown>
         </div>
+        {canDownload ? (
+          <button
+            type="button"
+            onClick={handleDownload}
+            title="Download this message as a .txt file"
+            className="absolute -bottom-2 -right-2 hidden rounded-full border border-brand-grey bg-white p-1.5 text-brand-black/60 shadow-sm hover:border-brand-orange hover:text-brand-orange group-hover:block"
+            aria-label="Download message as text file"
+          >
+            <Download size={12} />
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -322,7 +365,7 @@ export function ChatBox({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.docx,.doc,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/plain,text/markdown"
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -333,7 +376,7 @@ export function ChatBox({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy || uploading}
-                title="Upload a requirements document (PDF / DOCX / TXT / MD)"
+                title="Upload a requirements document (PDF / DOCX / XLSX / CSV / TXT / MD). Meeting minutes, scattered notes, and spreadsheets all work — the advisor will extract whatever Discovery answers it can find."
                 className="flex items-center justify-center rounded border border-brand-grey px-3 py-2 text-brand-black/70 hover:border-brand-orange hover:bg-brand-orange/10 hover:text-brand-orange disabled:opacity-50"
               >
                 <Paperclip size={16} />

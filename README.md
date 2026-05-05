@@ -516,6 +516,16 @@ Without it, the model has to:
 
 **When to do it:** next time we're in `g2p-wiki/` for unrelated work, or if we add new agent integrations beyond the advisor (Codex, GPTs, custom MCP server).
 
+### 9. Evaluate `exceljs` as a replacement for `xlsx` (SheetJS)
+
+**What this is.** `src/lib/services/docExtract.ts` uses the `xlsx` package (SheetJS community edition) to parse uploaded `.xlsx` / `.xls` / `.csv` files into plain text for the extraction LLM. The package has a published prototype-pollution advisory (CVE-2023-30533, CVE-2024-22363) flagged at `npm install` time.
+
+**Why this is not blocking now.** The vulnerability requires an attacker-controlled workbook to be parsed AND for the resulting object graph to be passed back into a function that walks `__proto__` keys unsafely. Our path doesn't do that — we call `XLSX.utils.sheet_to_csv()` and feed the resulting string into the LLM prompt. The object graph never re-enters our app logic. Plus, uploads are scoped to an authenticated user's own project, not arbitrary internet input. The realistic risk surface is small.
+
+**Why park it as a TODO.** `exceljs` is the standard hardened alternative — actively maintained, no known critical advisories, similar API for the read-only path we use. Switching is a 30-line change in `docExtract.ts`. Worth doing when there's a quiet half-hour, just so `npm audit` is clean.
+
+**When to do it:** during a future dependency-hardening pass, or sooner if `xlsx` produces a parsing bug that `exceljs` would have handled differently.
+
 ## Tech stack (v0.1)
 
 - Next.js 14 (App Router) + TypeScript
