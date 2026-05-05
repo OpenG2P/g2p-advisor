@@ -18,9 +18,6 @@ export interface Phase1SystemPromptArgs {
   /** Wiki schema (CLAUDE.md), included so the advisor can ground off-topic
    *  OpenG2P questions instead of inventing answers from training data. */
   claudeMd: string;
-  /** Wiki index, included for the same reason — gives the model navigation
-   *  and a one-line summary per page. */
-  wikiIndex: string;
 }
 
 export function phase1SystemPrompt(args: Phase1SystemPromptArgs): string {
@@ -159,7 +156,10 @@ export function phase1SystemPrompt(args: Phase1SystemPromptArgs): string {
     `=========== WIKI SCHEMA (CLAUDE.md) — context for the page-type model ===========`,
     args.claudeMd,
     ``,
-    `=========== WIKI INDEX — page catalog for navigation ===========`,
-    args.wikiIndex,
+    `(NOTE: wiki/index.md is intentionally NOT inlined — it's ~18K tokens and was`,
+    `dropped to keep Project-mode prompts within Anthropic Sonnet/Haiku rate-limit`,
+    `budgets. To discover what wiki pages exist when answering a clarifying`,
+    `question, call wiki_list_by_type(type) — it returns slug + title + a one-line`,
+    `summary per page, on demand and per-category. See README TODO #7.)`,
   ].join("\n");
 }

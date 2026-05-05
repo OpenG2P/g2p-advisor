@@ -84,7 +84,9 @@ export async function streamPhase1Turn(args: {
   const phase1 = phases.find((p) => p.phase === 1);
   const discovery: DiscoveryItem[] = phase1?.discovery ?? [];
 
-  const { claudeMd, index: wikiIndex } = await wiki.getContextBundle();
+  // wiki/index.md (~18K tokens) is intentionally NOT loaded — model uses
+  // wiki_list_by_type to discover pages on demand. See README TODO #7.
+  const { claudeMd } = await wiki.getContextBundle();
 
   const system = phase1SystemPrompt({
     projectName: project.name,
@@ -92,7 +94,6 @@ export async function streamPhase1Turn(args: {
     discovery,
     playbookText: playbookPage.body,
     claudeMd,
-    wikiIndex,
   });
 
   // For a regular turn: persist the user's message before LLM call so it's
