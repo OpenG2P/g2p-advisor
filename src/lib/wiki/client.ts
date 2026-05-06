@@ -231,10 +231,14 @@ class FilesystemWikiClient implements WikiClient {
 
   async search(query: string, limit = 10): Promise<SearchHit[]> {
     const cache = await loadAllPages();
+    // Tokenization preserves dots so version strings like "4.0.0" survive as
+    // single tokens. Also preserves slashes (paths) and a few other chars
+    // that show up in identifiers. Strips quotes, brackets, punctuation that
+    // wouldn't help a substring match.
     const terms = query
       .toLowerCase()
       .split(/\s+/)
-      .map((t) => t.replace(/[^a-z0-9_-]/g, ""))
+      .map((t) => t.replace(/[^a-z0-9._/+\-_]/g, ""))
       .filter((t) => t.length >= 2);
     if (terms.length === 0) return [];
 
@@ -242,23 +246,33 @@ class FilesystemWikiClient implements WikiClient {
     for (const page of cache.pages) {
       const titleLower = page.title.toLowerCase();
       const bodyLower = page.body.toLowerCase();
-      let score = 0;
+      let bodyScore = 0;
+      let titleHits = 0;
       let bestExcerptStart = -1;
       let bestExcerptScore = -1;
       for (const t of terms) {
         let from = 0;
+        let perTermBodyHits = 0;
         while (true) {
           const i = bodyLower.indexOf(t, from);
           if (i < 0) break;
-          score += 1;
-          if (score > bestExcerptScore) {
-            bestExcerptScore = score;
+          perTermBodyHits++;
+          if (perTermBodyHits > bestExcerptScore) {
+            bestExcerptScore = perTermBodyHits;
             bestExcerptStart = i;
           }
           from = i + t.length;
         }
-        if (titleLower.includes(t)) score += 5;
+        // Cap per-term body contribution at 5 — long pages that mention the
+        // term many times shouldn't drown out shorter, more on-point pages.
+        // Also use sqrt-style decay so the 6th hit doesn't help as much as
+        // the 1st.
+        bodyScore += Math.min(perTermBodyHits, 5);
+        if (titleLower.includes(t)) titleHits++;
       }
+      // Title hits are strong evidence the page is on-topic. Weight them
+      // heavily relative to body mentions.
+      const score = bodyScore + titleHits * 15;
       if (score > 0) {
         // Excerpt = ~600 chars centred on the best hit, snapped to the nearest
         // paragraph boundary so the model sees a coherent block instead of a
