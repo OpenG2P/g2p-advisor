@@ -1,20 +1,58 @@
 "use client";
 
-import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Download, Trash2 } from "lucide-react";
 import type { ProjectDTO } from "@/lib/types";
 import { ChatBox } from "@/components/ChatBox";
 import { PhaseStrip } from "@/components/PhaseStrip";
 import { WorkingCasePanel } from "@/components/WorkingCasePanel";
 
+interface ReportEntry {
+  phase: number;
+  version: number;
+  approvedAt: string;
+  fileName: string;
+  downloadUrl: string;
+}
+
+const PHASE_REPORT_NAMES: Record<number, string> = {
+  1: "Requirements Analysis Report",
+  2: "Build Report",
+  3: "Sandbox Report",
+  4: "Pilot Report",
+  5: "Full Rollout Report",
+};
+
 export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
   const [workingCase, setWorkingCase] = useState<Record<string, unknown>>(
     project.working_case ?? {},
   );
-  const [phase, setPhase] = useState<number>(project.current_phase);
+  // Project's progress phase (advances on phase_complete; never goes backward
+  // unless re-approval flips current_phase to a higher number again).
+  const [progressPhase, setProgressPhase] = useState<number>(project.current_phase);
+  // Which phase the user is currently looking at (UI navigation only).
+  // Defaults to current progress; can be moved to any phase ≤ progressPhase.
+  const [viewedPhase, setViewedPhase] = useState<number>(project.current_phase);
+  const [reports, setReports] = useState<ReportEntry[]>([]);
   const [deleting, setDeleting] = useState(false);
 
-  const isPhase1 = phase === 1;
+  // Fetch the list of approved reports on mount and whenever phase advances
+  // (a fresh approval may have produced a new versioned report).
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch(`/api/projects/${project.id}/phase-reports`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { reports?: ReportEntry[] };
+        setReports(data.reports ?? []);
+      } catch {
+        // Best-effort; silent failure is fine for this read-only listing.
+      }
+    })();
+  }, [project.id, progressPhase]);
+
+  const reportsForViewedPhase = reports.filter((r) => r.phase === viewedPhase);
+  const isPhase1Viewed = viewedPhase === 1;
 
   async function handleDelete(): Promise<void> {
     const confirmed = window.confirm(
@@ -33,9 +71,6 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
         setDeleting(false);
         return;
       }
-      // Navigate away; the sidebar list will refresh on the new page mount.
-      // window.location is used (rather than router.push) to force a full
-      // reload so the sidebar's client-side cache is dropped too.
       window.location.href = "/projects";
     } catch (e) {
       alert(`Delete failed: ${(e as Error).message}`);
@@ -59,13 +94,41 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
           </button>
         </div>
         <div className="mt-2">
-          <PhaseStrip currentPhase={phase} />
+          <PhaseStrip
+            currentPhase={progressPhase}
+            viewedPhase={viewedPhase}
+            onSelectPhase={setViewedPhase}
+          />
         </div>
+        {reportsForViewedPhase.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-brand-grey bg-brand-grey-light px-3 py-2 text-xs text-brand-black/80">
+            <span className="font-medium">
+              Approved {PHASE_REPORT_NAMES[viewedPhase] ?? `Phase ${viewedPhase} Report`}:
+            </span>
+            {reportsForViewedPhase.map((r) => (
+              <a
+                key={r.fileName}
+                href={r.downloadUrl}
+                download={r.fileName}
+                title={`Approved ${new Date(r.approvedAt).toLocaleString()}`}
+                className="inline-flex items-center gap-1 rounded border border-brand-grey bg-white px-2 py-0.5 text-brand-blue hover:border-brand-blue hover:bg-brand-blue/5"
+              >
+                <Download size={12} />
+                v{r.version}
+              </a>
+            ))}
+            {viewedPhase < progressPhase ? (
+              <span className="ml-2 text-brand-black/60">
+                Editing Phase {viewedPhase} answers will require re-approval and a new version.
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
-          {isPhase1 ? (
+          {isPhase1Viewed ? (
             <ChatBox
               endpoint={`/api/projects/${project.id}/messages`}
               placeholder="Answer the advisor's question, or ask a clarification…"
@@ -74,18 +137,23 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
               onWorkingCaseUpdate={(key, value) =>
                 setWorkingCase((prev) => ({ ...prev, [key]: value }))
               }
-              onPhaseComplete={(p) => setPhase(p + 1)}
+              onPhaseComplete={(p) => setProgressPhase((cur) => Math.max(cur, p + 1))}
               uploadEndpoint={`/api/projects/${project.id}/upload`}
             />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
               <div className="max-w-md">
                 <h2 className="font-slab text-xl font-semibold text-brand-black">
-                  Phase {phase} walkthrough — coming soon
+                  Phase {viewedPhase} walkthrough — coming soon
                 </h2>
                 <p className="mt-2 text-sm text-brand-black/70">
                   v0.1 ships Phase 1 (Requirements Analysis) only. Phases 2–5 are stubbed
                   in the UI but their walkthrough flows are not yet implemented.
+                </p>
+                <p className="mt-3 text-sm text-brand-black/70">
+                  Click <span className="font-medium">Phase 1</span> above to revisit the
+                  Requirements walkthrough at any time — your answers can still be edited
+                  and a new approved version of the report will be saved.
                 </p>
               </div>
             </div>

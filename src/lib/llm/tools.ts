@@ -181,11 +181,17 @@ export interface ToolCallObservation {
 }
 
 /** Side-effect callbacks for the project-mutation tools. When provided,
- *  `record_discovery_answer` and `phase_complete` are added to the model's
- *  tool list and dispatched to these callbacks. */
+ *  `record_discovery_answer`, `phase_complete`, and `save_phase_report`
+ *  are added to the model's tool list and dispatched to these callbacks. */
 export interface RecordingContext {
   onRecord: (id: string, value: unknown) => Promise<void>;
   onPhaseComplete: (phase: number) => Promise<void>;
+  /** Persist an APPROVED phase report. Must only be called after the user
+   *  has explicitly signed off — the prompt enforces this discipline. */
+  onSavePhaseReport: (
+    phase: number,
+    content: string,
+  ) => Promise<{ version: number; path: string }>;
 }
 
 /** Side-effect callback for the Chat-mode `flag_wiki_gap` tool. When provided,
@@ -260,8 +266,10 @@ const RECORDING_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "phase_complete",
       description:
-        "Signal that all required Discovery items for the current phase are answered. The runtime advances the " +
-        "project to the next phase. Call this exactly ONCE, after recording the final required item.",
+        "Signal that the current phase is complete and the project should advance to the next phase. " +
+        "Call this ONLY AFTER (a) the implementer has explicitly approved the phase report, AND " +
+        "(b) you have called save_phase_report with the approved content. Calling phase_complete " +
+        "before sign-off advances the project incorrectly.",
       parameters: {
         type: "object",
         properties: {
@@ -271,6 +279,36 @@ const RECORDING_TOOLS: ChatCompletionTool[] = [
           },
         },
         required: ["phase"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "save_phase_report",
+      description:
+        "Persist an APPROVED phase report to disk. Call this EXACTLY ONCE per phase, IMMEDIATELY AFTER " +
+        "the implementer explicitly approves the report (e.g. says 'approve', 'sign off', 'looks good, " +
+        "proceed') AND BEFORE phase_complete. Never call for drafts or proposed versions — only the " +
+        "version the user signed off on. The runtime auto-versions and writes to a project-scoped " +
+        "directory; the file is plain markdown for later review.",
+      parameters: {
+        type: "object",
+        properties: {
+          phase: {
+            type: "number",
+            description: "The phase number being signed off (e.g., 1 for the Requirements Analysis Report).",
+          },
+          content: {
+            type: "string",
+            description:
+              "The full markdown body of the approved report — exactly the version the user said 'approve' to. " +
+              "Include all sections per the playbook's Output spec. Do NOT include the title/heading or " +
+              "approved-by metadata; the runtime adds those.",
+          },
+        },
+        required: ["phase", "content"],
         additionalProperties: false,
       },
     },
@@ -516,6 +554,22 @@ async function dispatchTool(
       }
       await recording.onPhaseComplete(phase);
       return JSON.stringify({ ok: true, phaseCompleted: phase });
+    }
+
+    if (name === "save_phase_report") {
+      if (!recording) {
+        return JSON.stringify({ error: "save_phase_report is not enabled in this context" });
+      }
+      const phase = typeof parsed.phase === "number" ? parsed.phase : Number(parsed.phase);
+      if (!Number.isFinite(phase)) {
+        return JSON.stringify({ error: "phase must be a number" });
+      }
+      const content = typeof parsed.content === "string" ? parsed.content : "";
+      if (!content.trim()) {
+        return JSON.stringify({ error: "content is required and must be non-empty" });
+      }
+      const result = await recording.onSavePhaseReport(phase, content);
+      return JSON.stringify({ ok: true, savedVersion: result.version, path: result.path });
     }
 
     if (name === "flag_wiki_gap") {

@@ -31,13 +31,14 @@ export async function POST(
   const project = await getProject(user.id, id);
   if (!project) return NextResponse.json({ error: "not found" }, { status: 404 });
 
-  // Route to the right phase handler. v0.1: only Phase 1 is interactive.
-  if (project.current_phase !== 1) {
-    return NextResponse.json(
-      { error: `Phase ${project.current_phase} walkthrough is not implemented yet (v0.1 ships Phase 1 only).` },
-      { status: 501 },
-    );
-  }
+  // v0.1 ships Phase 1 logic only — Phases 2-5 are stubs in the UI. We
+  // intentionally do NOT gate this route by current_phase: a user may have
+  // already approved Phase 1 (current_phase advanced to 2) and now navigated
+  // back to Phase 1 to revise an answer. Re-running the Phase 1 handler in
+  // that case is correct — it will trigger the change-confirmation flow
+  // (rule 8) and, on a fresh approval, save a new versioned report.
+  // When Phase 2-5 handlers are built, route by request-supplied phase
+  // parameter rather than current_phase.
 
   // Kickoff: empty body + no prior messages → produce welcome.
   // Anything else with empty content → reject as invalid.

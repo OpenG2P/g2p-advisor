@@ -58,3 +58,14 @@ Desktop.ini
 
 # --- Vercel deploy state -----------------------------------------------------
 .vercel
+
+# --- Runtime-generated user data (NOT source code) ---------------------------
+# These directories/files are produced by the running advisor. They contain
+# per-project, per-user content (approved phase reports, flagged content
+# gaps), often with user emails in the frontmatter. They're a pragmatic-MVP
+# shortcut for what TODO #5 will eventually be a proper Postgres table; in
+# production they should live on a persistent volume on the AWS host, not in
+# the source tree. Override with PHASE_REPORTS_PATH / CONTENT_GAPS_PATH env
+# vars to relocate.
+phase-reports/
+content-gaps.md

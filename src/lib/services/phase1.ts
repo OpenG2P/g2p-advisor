@@ -21,6 +21,7 @@ import { phase1SystemPrompt } from "../prompts/phase1";
 import { parsePlaybook, type DiscoveryItem } from "../wiki/playbook";
 import { setWorkingCaseValue, setProjectPhase, getProject } from "./projects";
 import { appendProjectMessage, listProjectMessages } from "./messages";
+import { savePhaseReport } from "./phaseReports";
 import { getWikiClient } from "../wiki/client";
 import { runToolLoop } from "../llm/tools";
 import type { StreamChunk } from "../types";
@@ -168,6 +169,16 @@ export async function streamPhase1Turn(args: {
               await setProjectPhase(userId, projectId, phase + 1);
               phaseCompletedViaTool = phase;
               send({ type: "phase_complete", phase });
+            },
+            onSavePhaseReport: async (phase, content) => {
+              const result = await savePhaseReport({
+                projectId,
+                projectName: project.name,
+                phase,
+                content,
+                approvedBy: userId,
+              });
+              return { version: result.version, path: result.path };
             },
           },
         });
