@@ -82,7 +82,18 @@ const MessageBubble = memo(function MessageBubble({ message, bubbleClass }: Bubb
     <div className={message.role === "user" ? "flex justify-end" : "flex justify-start"}>
       <div className={`group relative max-w-2xl rounded-lg px-4 py-2 ${bubbleClass}`}>
         <div className="prose-chat">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              // Ensure all rendered links (markdown + GFM autolinked URLs)
+              // open in a new tab so the user doesn't lose their chat session
+              // when clicking. Styling (blue + underline) comes from
+              // .prose-chat a in globals.css.
+              a: ({ node: _node, ...props }) => (
+                <a {...props} target="_blank" rel="noopener noreferrer" />
+              ),
+            }}
+          >
             {stripped || (message.streaming ? "…" : "")}
           </ReactMarkdown>
         </div>
@@ -383,11 +394,12 @@ export function ChatBox({
               </button>
             </>
           ) : null}
-          <input
-            type="text"
+          <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              // Enter alone → send. Shift+Enter → newline (default textarea
+              // behaviour, so we just don't preventDefault).
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send();
@@ -395,7 +407,10 @@ export function ChatBox({
             }}
             disabled={busy || uploading}
             placeholder={uploading ? "Uploading…" : placeholder}
-            className="flex-1 rounded border border-brand-grey px-3 py-2 text-sm focus:border-brand-yellow focus:outline-none disabled:bg-brand-grey-light"
+            // Auto-grow up to 6 lines; scroll thereafter. Wraps long input
+            // by default (no need for explicit wrap attribute on textarea).
+            rows={Math.min(6, Math.max(1, input.split("\n").length))}
+            className="flex-1 resize-none rounded border border-brand-grey px-3 py-2 text-sm leading-snug focus:border-brand-yellow focus:outline-none disabled:bg-brand-grey-light"
           />
           <button
             onClick={() => void send()}

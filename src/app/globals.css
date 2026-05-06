@@ -43,6 +43,14 @@ h6 {
 /* Markdown body styling — used inside chat bubbles. */
 .prose-chat {
   @apply prose prose-sm max-w-none text-brand-black;
+  /* Override Tailwind typography's CSS custom property for link colour so
+     anchors render in our brand blue regardless of bubble background. The
+     plain `.prose-chat a` rule below adds the underline. */
+  --tw-prose-links: #2A477A;
+  /* Long URLs and code-like strings should wrap inside the bubble instead of
+     overflowing horizontally. */
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 /* Strip the leading/trailing margin that `prose` puts on wrapping <p>/<ul>/etc.
    so short single-paragraph bubbles aren't padded by both bubble + paragraph. */
@@ -51,6 +59,12 @@ h6 {
 }
 .prose-chat > :last-child {
   margin-bottom: 0;
+}
+/* Preserve in-paragraph newlines so multi-line user input (Shift+Enter)
+   renders with visible line breaks. Markdown's default joins single newlines
+   into one paragraph; we want the visual break the user typed. */
+.prose-chat p {
+  white-space: pre-wrap;
 }
 .prose-chat code {
   @apply rounded bg-brand-grey-light px-1 py-0.5 text-[0.85em];
