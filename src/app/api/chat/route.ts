@@ -13,6 +13,7 @@ import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { getLLM } from "@/lib/llm";
 import { chatSystemPrompt } from "@/lib/prompts/chat";
+import { getWikiClient } from "@/lib/wiki/client";
 import { appendChatMessage, listChatMessages } from "@/lib/services/messages";
 import { runToolLoop } from "@/lib/llm/tools";
 import { appendContentGap } from "@/lib/services/contentGaps";
@@ -30,10 +31,12 @@ export async function POST(req: Request): Promise<Response> {
   const content = (body.content ?? "").trim();
   if (!content) return NextResponse.json({ error: "content is required" }, { status: 400 });
 
-  // System prompt is intentionally minimal. CLAUDE.md and wiki/index.md are
-  // NOT inlined — the model discovers via tools. See chatSystemPrompt() for
-  // the design rationale.
-  const system = chatSystemPrompt();
+  // Inline wiki/index.md so the model can scan the page catalog up-front
+  // (Karpathy's index-first retrieval pattern). CLAUDE.md remains tool-only.
+  // See chatSystemPrompt() for the design rationale.
+  const wiki = getWikiClient();
+  const { index } = await wiki.getContextBundle();
+  const system = chatSystemPrompt({ index });
 
   await appendChatMessage(user.id, "user", content);
   const history = await listChatMessages(user.id, 100);
