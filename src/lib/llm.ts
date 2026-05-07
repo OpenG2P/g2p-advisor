@@ -8,15 +8,20 @@
  *   - "gemini"     → generativelanguage.googleapis.com/v1beta/openai, default model: GEMINI_MODEL    or gemini-2.5-flash
  *   - "anthropic"  → api.anthropic.com/v1,                            default model: ANTHROPIC_MODEL or claude-sonnet-4-6
  *
- * Per-mode selection (so Chat-mode and Project-mode can run different
- * provider/model combos — the recommended setup for serious project work is
- * gemini+flash for chat, anthropic+sonnet for project):
+ * Per-mode selection. Chat-mode, Project-mode (Phase 1 Discovery), and
+ * Build-mode (Phase 2 codegen) can each run a different provider/model. Phase 1
+ * is mostly Q&A + wiki retrieval and works fine on cheap/fast models like
+ * Haiku or Gemini Flash. Phase 2 produces real code (model edits, Docker
+ * configs, Helm overrides, generated tests) so we recommend a stronger model
+ * — Sonnet by default — even when the rest of the app runs on Haiku.
  *
  *   CHAT_PROVIDER=openai|groq|gemini|anthropic    (default: openai)
  *   PROJECT_PROVIDER=openai|groq|gemini|anthropic (default: openai)
+ *   BUILD_PROVIDER=openai|groq|gemini|anthropic   (default: anthropic)
  *
  *   CHAT_MODEL=...                      (optional — overrides provider default for chat)
  *   PROJECT_MODEL=...                   (optional — overrides provider default for project)
+ *   BUILD_MODEL=...                     (optional — overrides provider default for build; Sonnet recommended)
  *
  * Provider credentials:
  *   OPENAI_API_KEY=sk-...               (required if any mode uses openai)
@@ -31,7 +36,7 @@ import "server-only";
 import OpenAI from "openai";
 
 export type LLMProvider = "openai" | "groq" | "gemini" | "anthropic";
-export type LLMMode = "chat" | "project";
+export type LLMMode = "chat" | "project" | "build";
 
 export interface LLMConfig {
   client: OpenAI;
@@ -65,7 +70,7 @@ function clientFor(provider: LLMProvider): OpenAI {
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
       throw new Error(
-        "GROQ_API_KEY is not set. Required when CHAT_PROVIDER or PROJECT_PROVIDER is 'groq'.",
+        "GROQ_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'groq'.",
       );
     }
     client = new OpenAI({ apiKey, baseURL: GROQ_BASE_URL });
@@ -73,7 +78,7 @@ function clientFor(provider: LLMProvider): OpenAI {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       throw new Error(
-        "GEMINI_API_KEY is not set. Required when CHAT_PROVIDER or PROJECT_PROVIDER is 'gemini'.",
+        "GEMINI_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'gemini'.",
       );
     }
     client = new OpenAI({ apiKey, baseURL: GEMINI_BASE_URL });
@@ -81,7 +86,7 @@ function clientFor(provider: LLMProvider): OpenAI {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) {
       throw new Error(
-        "ANTHROPIC_API_KEY is not set. Required when CHAT_PROVIDER or PROJECT_PROVIDER is 'anthropic'.",
+        "ANTHROPIC_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'anthropic'.",
       );
     }
     client = new OpenAI({ apiKey, baseURL: ANTHROPIC_BASE_URL });
@@ -94,9 +99,30 @@ function clientFor(provider: LLMProvider): OpenAI {
   return client;
 }
 
+const PROVIDER_ENV: Record<LLMMode, string> = {
+  chat: "CHAT_PROVIDER",
+  project: "PROJECT_PROVIDER",
+  build: "BUILD_PROVIDER",
+};
+
+const MODEL_ENV: Record<LLMMode, string> = {
+  chat: "CHAT_MODEL",
+  project: "PROJECT_MODEL",
+  build: "BUILD_MODEL",
+};
+
+// Build mode produces real code, so default to Anthropic + Sonnet rather than
+// inheriting "openai" from the cheap-default. Chat / Project still default to
+// "openai" for backward compatibility.
+const PROVIDER_DEFAULT: Record<LLMMode, LLMProvider> = {
+  chat: "openai",
+  project: "openai",
+  build: "anthropic",
+};
+
 function providerForMode(mode: LLMMode): LLMProvider {
-  const envName = mode === "chat" ? "CHAT_PROVIDER" : "PROJECT_PROVIDER";
-  const raw = (process.env[envName] ?? "openai").toLowerCase();
+  const envName = PROVIDER_ENV[mode];
+  const raw = (process.env[envName] ?? PROVIDER_DEFAULT[mode]).toLowerCase();
   if (!VALID_PROVIDERS.includes(raw as LLMProvider)) {
     throw new Error(`Invalid ${envName}=${raw}. Use one of: ${VALID_PROVIDERS.join(", ")}.`);
   }
@@ -104,8 +130,16 @@ function providerForMode(mode: LLMMode): LLMProvider {
 }
 
 function modelForMode(mode: LLMMode, provider: LLMProvider): string {
-  const override = mode === "chat" ? process.env.CHAT_MODEL : process.env.PROJECT_MODEL;
+  const override = process.env[MODEL_ENV[mode]];
   if (override) return override;
+  // Build mode wants the strongest available model per provider; chat/project
+  // inherit the provider's generic default.
+  if (mode === "build") {
+    if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
+    if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-pro";
+    if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+    return process.env.OPENAI_MODEL ?? "gpt-4o";
+  }
   if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
   if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
   if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
