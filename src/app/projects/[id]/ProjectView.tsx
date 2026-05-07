@@ -6,6 +6,7 @@ import type { ProjectDTO } from "@/lib/types";
 import { ChatBox } from "@/components/ChatBox";
 import { PhaseStrip } from "@/components/PhaseStrip";
 import { WorkingCasePanel } from "@/components/WorkingCasePanel";
+import { BuildActivityPanel } from "@/components/BuildActivityPanel";
 
 interface ReportEntry {
   phase: number;
@@ -53,6 +54,7 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
 
   const reportsForViewedPhase = reports.filter((r) => r.phase === viewedPhase);
   const isPhase1Viewed = viewedPhase === 1;
+  const isPhase2Viewed = viewedPhase === 2;
 
   async function handleDelete(): Promise<void> {
     const confirmed = window.confirm(
@@ -140,6 +142,8 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
               onPhaseComplete={(p) => setProgressPhase((cur) => Math.max(cur, p + 1))}
               uploadEndpoint={`/api/projects/${project.id}/upload`}
             />
+          ) : isPhase2Viewed ? (
+            <BuildActivityPanel projectId={project.id} />
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
               <div className="max-w-md">
@@ -147,13 +151,13 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
                   Phase {viewedPhase} walkthrough — coming soon
                 </h2>
                 <p className="mt-2 text-sm text-brand-black/70">
-                  v0.1 ships Phase 1 (Requirements Analysis) only. Phases 2–5 are stubbed
-                  in the UI but their walkthrough flows are not yet implemented.
+                  v0.2 ships Phase 1 (Requirements Analysis) and Phase 2 (Build).
+                  Phases 3–5 are stubbed in the UI.
                 </p>
                 <p className="mt-3 text-sm text-brand-black/70">
-                  Click <span className="font-medium">Phase 1</span> above to revisit the
-                  Requirements walkthrough at any time — your answers can still be edited
-                  and a new approved version of the report will be saved.
+                  Click <span className="font-medium">Phase 1</span> or{" "}
+                  <span className="font-medium">Phase 2</span> above to access the
+                  walkthroughs at any time.
                 </p>
               </div>
             </div>

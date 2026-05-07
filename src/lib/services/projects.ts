@@ -35,21 +35,34 @@ export async function createProject(userId: string, name: string): Promise<Proje
 /**
  * Permanently delete a project and everything attached to it.
  *
- * DB cleanup: ON DELETE CASCADE on `project_messages.project_id` and
- * `phase_reports.project_id` (see migrations/0001_init.sql) means a single
- * DELETE on the projects row removes:
+ * DB cleanup: ON DELETE CASCADE on `project_messages.project_id`,
+ * `phase_reports.project_id`, `build_jobs.project_id`, and (transitively)
+ * `build_job_events.build_job_id` means a single DELETE on the projects row
+ * removes:
  *   - the project row (including its `working_case` JSONB)
  *   - all chat messages for that project
  *   - all phase reports for that project
+ *   - all build_jobs and their events for that project
  *
- * On-disk cleanup: v0.1 has no per-project files. When Phase 2 lands and
- * creates per-project workspace dirs (cloned repos, build artifacts, sandbox
- * docker volumes), those tear-downs go HERE before the DB delete.
+ * On-disk cleanup: tear down the per-project workspace dir BEFORE the DB
+ * delete. Order matters — if the workspace removal fails, we want the row
+ * to stay so a retry is possible.
+ *
+ * Sandbox stack teardown (docker-compose down) lands when the sandbox step
+ * is implemented (see orchestrator step 8).
  */
 export async function deleteProject(userId: string, projectId: string): Promise<void> {
-  // TODO (Phase 2): tear down per-project workspace dir + sandbox stack
-  // BEFORE deleting the DB row. Order matters — if the workspace removal
-  // fails, we want the row to stay so a retry is possible.
+  const project = await getProject(userId, projectId);
+  if (!project) return;
+
+  const { tearDownProjectWorkspace } = await import("../build/workspace");
+  try {
+    await tearDownProjectWorkspace(project.id, project.name);
+  } catch (e) {
+    console.error(`[projects] workspace teardown failed for ${project.id}:`, (e as Error).message);
+    throw e;
+  }
+
   await query(`DELETE FROM projects WHERE user_id = $1 AND id = $2`, [userId, projectId]);
 }
 
