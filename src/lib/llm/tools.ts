@@ -90,13 +90,14 @@ export const WIKI_TOOLS: ChatCompletionTool[] = [
         "'entity' = concrete things (modules, products, services); " +
         "'concept' = abstract topics; " +
         "'comparison' = cross-cutting analyses; " +
-        "'playbook' = procedural / phased implementation guides.",
+        "'playbook' = procedural / phased implementation guides; " +
+        "'flow' = directed cross-layer traces (e.g. partner-ingest end-to-end).",
       parameters: {
         type: "object",
         properties: {
           type: {
             type: "string",
-            enum: ["concept", "entity", "source", "comparison", "playbook"],
+            enum: ["concept", "entity", "source", "comparison", "playbook", "flow"],
           },
         },
         required: ["type"],
@@ -621,7 +622,7 @@ async function dispatchTool(
 
     if (name === "wiki_list_by_type") {
       const type = String(parsed.type ?? "") as PageType;
-      const valid: PageType[] = ["concept", "entity", "source", "comparison", "playbook"];
+      const valid: PageType[] = ["concept", "entity", "source", "comparison", "playbook", "flow"];
       if (!valid.includes(type)) {
         return JSON.stringify({ error: `invalid type: ${type}. valid: ${valid.join(", ")}` });
       }

@@ -17,7 +17,7 @@ import matter from "gray-matter";
 
 const WIKI_PATH = process.env.WIKI_PATH ?? "../g2p-wiki";
 
-export type PageType = "concept" | "entity" | "source" | "comparison" | "playbook";
+export type PageType = "concept" | "entity" | "source" | "comparison" | "playbook" | "flow";
 
 export interface WikiPage {
   slug: string;
@@ -94,6 +94,7 @@ const TYPE_DIRS: Record<PageType, string> = {
   source: "sources",
   comparison: "comparisons",
   playbook: "playbooks",
+  flow: "flows",
 };
 
 function wikiPath(...parts: string[]): string {
@@ -265,8 +266,9 @@ class FilesystemWikiClient implements WikiClient {
         }
         // Cap per-term body contribution at 5 — long pages that mention the
         // term many times shouldn't drown out shorter, more on-point pages.
-        // Also use sqrt-style decay so the 6th hit doesn't help as much as
-        // the 1st.
+        // Hits 1..5 each contribute 1 to the score; hits 6+ contribute 0.
+        // (An earlier comment claimed sqrt-style decay; the implementation
+        // is a hard cap, which is simpler and behaves well in practice.)
         bodyScore += Math.min(perTermBodyHits, 5);
         if (titleLower.includes(t)) titleHits++;
       }

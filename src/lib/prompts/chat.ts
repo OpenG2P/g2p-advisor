@@ -3,12 +3,19 @@
  *
  * DESIGN NOTES:
  *
- * (1) The wiki/index.md catalog IS inlined now (param `index`). It's ~5K tokens
- *     for ~220 pages with one-line summaries — trivial in modern context budgets,
- *     and following Karpathy's index-first retrieval pattern: the model scans
- *     the catalog, picks pages by title/summary, and drills in via wiki_get_page.
- *     Earlier we excluded it under a Groq free-tier 12K-TPM constraint that no
- *     longer applies. CLAUDE.md remains tool-only because it's larger and less
+ * (1) The wiki/index.md catalog IS inlined now (param `index`). It's ~18K
+ *     tokens (~75 KB across ~220 pages with one-line summaries) — not trivial,
+ *     but accepted as a deliberate cost for retrieval quality. Following
+ *     Karpathy's index-first pattern: the model scans the catalog, picks pages
+ *     by title/summary, and drills in via wiki_get_page. The size has rate-
+ *     limit consequences — combined with the chatSystemPrompt boilerplate,
+ *     forceToolOnFirstIteration's multi-iteration round-trips, and growing
+ *     conversation history, a single chat turn can push 50K+ tokens through
+ *     the TPM meter. On Anthropic Tier-1 Haiku (~50K TPM) this can 429 under
+ *     bursts. Mitigations if it becomes painful: (a) trim index.md to slug +
+ *     title only (~3K tokens), (b) tier upgrade, (c) add Anthropic prompt
+ *     caching via the native SDK so the index becomes a 10%-cost cache hit.
+ *     CLAUDE.md remains tool-only — it's even larger (~6K tokens) and less
  *     navigation-critical at query time.
  *
  * (2) The model is still required to call at least one wiki tool before
@@ -56,7 +63,8 @@ export function chatSystemPrompt(args: ChatSystemPromptArgs): string {
     `questions like "what is OpenG2P", "major modules", "latest version of X",`,
     `"release notes", "overview"), entity (concrete modules, products, services),`,
     `concept (abstract topics), comparison (cross-cutting analyses), playbook`,
-    `(procedural guides).`,
+    `(procedural guides), flow (directed cross-layer traces of how a request /`,
+    `event moves through the stack — e.g. partner-ingest end-to-end).`,
     ``,
     `===== HOW TO ANSWER =====`,
     ``,
@@ -86,50 +94,48 @@ export function chatSystemPrompt(args: ChatSystemPromptArgs): string {
     `     "report", "version" vs "release"), drop the noisy words, or list by`,
     `     type and scan titles. Only conclude "the wiki doesn't cover this"`,
     `     after at least 2 different queries returned irrelevant hits.`,
-    `  3. Answer concisely from the page bodies. Citation has TWO obligations:`,
+    `  3. Answer concisely from the page bodies. CITATION RULES — every load-`,
+    `     bearing claim needs both a wiki-link and (when a public URL exists) a`,
+    `     clickable URL the user can follow:`,
     ``,
     `     (a) **WIKI NAVIGATION** — \`[[wiki-link]]\` to the page that grounds`,
-    `         each load-bearing claim. Internal-only.`,
+    `         the claim. Internal-only.`,
     ``,
-    `     (b) **PUBLIC URL FOR THE READER** — a clickable markdown link the user`,
-    `         can follow to read the underlying documentation themselves. This`,
-    `         is non-optional whenever a public URL exists. Two ways to get one:`,
+    `     (b) **PUBLIC URL FROM \`source_urls\`** — a clickable markdown link the`,
+    `         user can follow to read the underlying documentation. Required`,
+    `         whenever a public URL exists. The page's frontmatter has parallel`,
+    `         arrays \`sources:\` and \`source_urls:\` — use \`source_urls[i]\``,
+    `         exactly as provided (gitbook → docs.openg2p.org, github →`,
+    `         pinned-SHA blob, gdrive → Drive URL). Do NOT construct URLs from`,
+    `         paths. If \`source_urls[i]\` is null/missing, omit the public link`,
+    `         for that source and rely on \`[[wiki-link]]\` alone.`,
     ``,
-    `         - The page's \`source_urls:\` frontmatter — parallel array to`,
-    `           \`sources:\`. Use \`source_urls[i]\` exactly as provided`,
-    `           (gitbook → docs.openg2p.org, github → pinned-SHA blob, gdrive →`,
-    `           Drive URL). Do NOT construct URLs from paths.`,
+    `     (c) **CHASE-THROUGH FOR CONCEPT / COMPARISON / FLOW PAGES.** These`,
+    `         page types are NAVIGATION, not evidence — their own \`source_urls\``,
+    `         often point at github READMEs (synthesis inputs, not user-readable`,
+    `         docs). The user-readable URLs live on the SOURCE pages they`,
+    `         reference. Workflow: in the page body, find the \`[[source-...]]\``,
+    `         references that ground the specific claim you're citing. Call`,
+    `         wiki_get_page on the most relevant 1-2 of them and pull their`,
+    `         \`source_urls\` into your answer alongside the [[concept/comparison/`,
+    `         flow-...]] navigation link.`,
     ``,
-    `         - **CHASE-THROUGH FOR CONCEPTS.** Concept and comparison pages`,
-    `           are NAVIGATION, not evidence. If you're citing a concept page,`,
-    `           its own \`source_urls\` are usually github READMEs (synthesis`,
-    `           inputs, not user-readable docs). The user-readable URLs live`,
-    `           on the SOURCE pages the concept references. Workflow: in the`,
-    `           concept body, find the \`[[source-...]]\` references that`,
-    `           ground the specific claim you're citing. Call wiki_get_page on`,
-    `           the most relevant 1-2 of them and pull their \`source_urls\``,
-    `           into your answer alongside the [[concept-...]] navigation`,
-    `           link. Result: user gets both the wiki page (navigation) and the`,
-    `           docs.openg2p.org URL (the document they actually want to read).`,
-    ``,
-    `     (c) **PRESERVE INLINE URLS FROM PAGE BODIES.** If a page body contains`,
+    `     (d) **PRESERVE INLINE URLS FROM PAGE BODIES.** If a page body contains`,
     `         a clickable URL that directly supports a claim you're stating`,
     `         (e.g. an audit announcement, a release note, a third-party site),`,
     `         include that URL in your answer as a markdown link. Do NOT`,
     `         paraphrase URLs out of the page — they're often the most useful`,
     `         click-through for the user.`,
     ``,
-    `     (d) **NULL slots.** If \`source_urls[i]\` is null or missing, omit the`,
-    `         public link for that source and rely on [[wiki-link]] alone.`,
-    `       - if the page's frontmatter has \`external_refs:\` (a list of`,
-    `         {kind, key, url} objects — Jira issues, etc.) AND the user's`,
-    `         question relates to those references (e.g. asking about known`,
-    `         issues, TODO, work-in-progress, sub-tasks for a release),`,
-    `         surface them at the end of your answer as a small "Referenced`,
-    `         external" section listing each as \`[<key>](<url>)\`. Do NOT dump`,
-    `         the whole list reflexively for every question that touches the`,
-    `         page — only when the user is actually asking about the work the`,
-    `         refs represent.`,
+    `     (e) **EXTERNAL REFS — only when relevant.** If the page's frontmatter`,
+    `         has \`external_refs:\` (a list of {kind, key, url} objects — Jira`,
+    `         issues, etc.) AND the user's question is actually about those`,
+    `         references (known issues, TODO, work-in-progress, sub-tasks for`,
+    `         a release), surface them at the end of your answer in a small`,
+    `         "Referenced external" section listing each as \`[<key>](<url>)\`.`,
+    `         Do NOT dump the whole list reflexively for every question that`,
+    `         touches the page — only when the user is actually asking about`,
+    `         the work the refs represent.`,
     `  4. If after 2-3 different searches you still can't ground the answer, say`,
     `     "the wiki doesn't currently cover this" and stop. Never improvise.`,
     ``,
