@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "migrate": "tsx scripts/migrate.ts",
     "seed:phase2": "tsx scripts/seed-phase2-inputs.ts",
+    "cleanup:phase2": "tsx scripts/cleanup-phase2.ts",
     "db:up": "docker-compose -f docker/docker-compose.yml up -d",
     "db:down": "docker-compose -f docker/docker-compose.yml down"
   },
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.15",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.10.0",
     "@types/pdf-parse": "^1.1.5",
     "@types/pg": "^8.11.10",

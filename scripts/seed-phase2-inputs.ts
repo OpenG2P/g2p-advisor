@@ -31,13 +31,19 @@ interface Args {
   gitlabHandle: string;
   gitlabEmail: string;
   mnemonic: string;
+  orgMnemonic: string;
   advancePhase: boolean;
   dryRun: boolean;
 }
 
 function parseArgs(): Args {
   const argv = process.argv.slice(2);
-  const out: Partial<Args> = { mnemonic: "health-worker", advancePhase: false, dryRun: false };
+  const out: Partial<Args> = {
+    mnemonic: "health-worker",
+    orgMnemonic: "openg2p",
+    advancePhase: false,
+    dryRun: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = (): string => {
@@ -60,6 +66,9 @@ function parseArgs(): Args {
         break;
       case "--mnemonic":
         out.mnemonic = next();
+        break;
+      case "--org-mnemonic":
+        out.orgMnemonic = next();
         break;
       case "--advance-phase":
         out.advancePhase = true;
@@ -94,8 +103,14 @@ Seed a project's working_case with a Phase 2 build input set.
     --gitlab-handle <your-gitlab-username> \\
     --gitlab-email <your-email> \\
     [--mnemonic health-worker] \\
+    [--org-mnemonic openg2p] \\
     [--advance-phase] \\
     [--dry-run]
+
+--mnemonic     short ID for the registry (drives repo + Python package names).
+--org-mnemonic short ID for the implementing organisation (e.g. "doh" for
+               Department of Health). Becomes the leading segment of every
+               generated Docker image NAME: <org>-<mnemonic>-<service>:develop.
 `);
 }
 
@@ -104,6 +119,7 @@ function buildPhase2Inputs(args: Args): Record<string, unknown> {
   const display = "Health Workers Register";
   return {
     // Build identity
+    organisation_mnemonic: args.orgMnemonic,
     registry_mnemonic: m,
     registry_logo_small: { filename: "logo-small.png", note: "stub for codegen testing" },
     registry_logo_medium: { filename: "logo-medium.png", note: "stub for codegen testing" },

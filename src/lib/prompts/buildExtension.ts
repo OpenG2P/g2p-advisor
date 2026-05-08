@@ -173,19 +173,21 @@ For each Register, also produce:
       from .<mnemonic_1> import G2P<Pascal_1>Schema, G2P<Pascal_1>RegisterSchema, G2P<Pascal_1>IntakeFormSchema
       from .<mnemonic_2> import ...
 
-OUTPUT FORMAT
+OUTPUT — TOOL CALL
 
-Return a single JSON object with a \`files\` array. Each entry must have a
-\`path\` (relative, no leading slash, no \`..\`) and a \`content\` (full file
-body, including a trailing newline). Do NOT wrap in markdown code fences.
-
-Example shape:
+You produce your output by calling the \`submit_files\` tool exactly once.
+The tool takes a single argument:
 
   { "files": [
       { "path": "register_domain/models/health_worker.py", "content": "..." },
       { "path": "register_domain/models/__init__.py",      "content": "..." },
       ...
   ] }
+
+Each \`path\` is relative to the package root, no leading slash, no \`..\`
+segments. Each \`content\` is the COMPLETE file body, including a trailing
+newline. Do NOT reply in prose alongside the tool call. Do NOT wrap any
+content in markdown code fences. The tool call IS your only output.
 
 RULES
 

@@ -260,6 +260,53 @@ export class GitLabClient {
     });
   }
 
+  // ------ CI_JOB_TOKEN cross-project access ------
+
+  /**
+   * Allow the `target` project's CI_JOB_TOKEN to access this (`source`)
+   * project. GitLab restricts cross-project CI_JOB_TOKEN access by default,
+   * even between sibling repos in the same group. The deployment project's
+   * CI clones the extension project at build time, so the extension project
+   * must explicitly allowlist the deployment project here.
+   *
+   * Idempotent — a 400 from a duplicate entry (or already allowlisted) is
+   * treated as success.
+   */
+  async allowJobTokenAccess(sourceProjectId: number, targetProjectId: number): Promise<void> {
+    await request<unknown>(
+      this.config,
+      `/projects/${sourceProjectId}/job_token_scope/allowlist`,
+      {
+        method: "POST",
+        body: JSON.stringify({ target_project_id: targetProjectId }),
+        allowStatuses: [200, 201, 400, 422],
+      },
+    );
+  }
+
+  // ------ branch protection ------
+
+  /**
+   * Remove branch protection on `branch` for `projectId`. Idempotent — a 404
+   * (no such protection exists) is treated as success. The orchestrator
+   * re-pushes the same branch from scratch on every build, so a force push
+   * is always required; that needs the branch unprotected.
+   *
+   * GitLab auto-protects `develop`, `main`, `master`, and `release/*` on
+   * project creation; this call disables that for the duration of our
+   * push. The user can re-protect via the GitLab UI later if they want.
+   */
+  async unprotectBranch(projectId: number, branch: string): Promise<void> {
+    await request<unknown>(
+      this.config,
+      `/projects/${projectId}/protected_branches/${encodeURIComponent(branch)}`,
+      {
+        method: "DELETE",
+        allowStatuses: [200, 204, 404],
+      },
+    );
+  }
+
   // ------ membership ------
 
   /**
@@ -342,6 +389,36 @@ export class GitLabClient {
       }
     }
     return current;
+  }
+
+  // ------ CI traces (diagnostic only — primary build is local) ------
+
+  /** List jobs in a pipeline, in the order GitLab returns them. */
+  async listPipelineJobs(projectId: number, pipelineId: number): Promise<Array<{
+    id: number;
+    name: string;
+    status: string;
+    stage: string;
+    web_url: string;
+  }>> {
+    return request(this.config, `/projects/${projectId}/pipelines/${pipelineId}/jobs?per_page=100`);
+  }
+
+  /** Plain-text trace (job log) for a single CI job. May be very large. */
+  async getJobTrace(projectId: number, jobId: number): Promise<string> {
+    const url = `${this.config.apiUrl}/projects/${projectId}/jobs/${jobId}/trace`;
+    const headers = new Headers();
+    headers.set("PRIVATE-TOKEN", this.config.token);
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      throw new GitLabError(
+        `Failed to fetch job trace`,
+        res.status,
+        `/projects/${projectId}/jobs/${jobId}/trace`,
+        await res.text(),
+      );
+    }
+    return res.text();
   }
 
   // ------ container registry ------
