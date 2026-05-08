@@ -168,7 +168,7 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
                 <ChatBox
                   endpoint={`/api/projects/${project.id}/messages`}
                   placeholder="Answer build questions, paste an error, or ask for clarification…"
-                  accent="orange"
+                  accent="yellow"
                   kickoffOnEmpty
                   bodyExtras={{ phase: 2 }}
                   onWorkingCaseUpdate={(key, value) =>

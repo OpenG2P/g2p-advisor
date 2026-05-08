@@ -56,18 +56,61 @@ CONTRACT — what every generated Register file set must satisfy
       and the per-Register service from ..services).
 
   Schema file (register_domain/schemas/<mnemonic>.py):
-    - \`class G2P<Pascal>Schema(BaseModel)\` with one field per column.
-      Optional[<python_type>] for nullable, <python_type> for non-nullable.
-    - \`G2P<Pascal>RegisterSchema(G2PRegisterSchema, G2P<Pascal>Schema): pass\`.
-    - \`G2P<Pascal>IntakeFormSchema(G2PIntakeFormSchema, G2P<Pascal>Schema): pass\`.
+    - \`class G2PSchema<Pascal>\` (a plain Python attribute mixin) with one
+      \`<col>: Optional[<python_type>] = None\` (nullable) or
+      \`<col>: <python_type> = ...\` (non-nullable) line per column.
+    - \`class G2PRegisterSchema<Pascal>(G2PRegisterBaseSchema, [G2PGeoSchema], G2PSchema<Pascal>)\`.
+    - \`class G2PRegisterHistorySchema<Pascal>(G2PRegisterHistorySchema, [G2PGeoHistorySchema], G2PSchema<Pascal>)\`.
+    - \`class G2PIntakeFormSchema<Pascal>(G2PIntakeFormSchemaBase, G2PRegisterBaseSchema, [G2PGeoSchema], G2PSchema<Pascal>)\`.
 
   Service file (register_domain/services/<mnemonic>.py):
-    - \`class G2PRegisterDomainService<Pascal>(BaseService, G2PRegisterDomainServiceInterface)\`
-      with \`register_mnemonic = "<mnemonic>"\`,
-      \`construct_search_text(self, data: dict) -> str\` joining a few
-      identifying string columns,
-      \`construct_record_name(self, data: dict) -> str\` returning a
-      meaningful single-column-derived display name.
+    - \`class G2PRegisterDomainService<Pascal>(G2PRegisterDomainService)\`
+      (single inheritance — do NOT mix in BaseService; the parent class
+      already does so).
+    - Implements \`construct_search_text(self, payload: dict, extra: list[str] = None) -> str\`
+      joining a few identifying string columns.
+    - Implements \`construct_record_name(self, payload: dict, extra: list[str] = None) -> str\`
+      returning a meaningful single-column-derived display name.
+    - Implements \`async def validate_domain_attributes(self, change_request_request_payload: ChangeRequestRequestPayload)\`
+      (may be a no-op return).
+
+UPSTREAM SYMBOL ALLOWLIST — flag CRITICAL on any deviation
+
+Every \`from openg2p_registry_core...\` import MUST resolve to a symbol on
+this list. Anything else is an invented name and will fail at import time:
+
+  openg2p_registry_core.services:
+    G2PRegisterDomainService, G2PRegisterService, G2PRegisterChangeRequestService,
+    G2PRegisterHistoryService, G2PRegisterMetadataService, G2PRegisterVerificationService,
+    G2PIngestService, G2PIngestionConfigurationService, G2PDataModelService,
+    G2POutgestionConfigurationService, G2PTemplateService, G2PTemplateFileService,
+    G2PAttributeService, G2PIngestionDataService, G2PGeoHierarchyService,
+    G2PVcConfigurationService, G2PRegistrantAuthenticationService,
+    G2PChangeRequestCoreService, G2PChangeRequestWorkerService,
+    G2PScoreComputeService, G2PCompletionScoreService
+
+  openg2p_registry_core.schemas (register-domain ones):
+    G2PRegisterBaseSchema, G2PRegisterHistorySchema,
+    G2PPersonSchema, G2PPersonHistorySchema,
+    G2PGeoSchema, G2PGeoHistorySchema,
+    G2PGeoShapeSchema, G2PGeoShapeHistorySchema,
+    G2PIntakeFormSchemaBase, ChangeRequestRequestPayload
+
+  openg2p_registry_core.models:
+    G2PRegister, G2PRegisterHistory, G2PPerson, G2PPersonHistory,
+    G2PGeo, G2PGeoHistory, G2PGeoShape, G2PGeoShapeHistory
+
+  openg2p_registry_core.models.g2p_intake_form:
+    G2PIntakeForm
+
+  openg2p_registry_core.interfaces:
+    G2PIdGeneratorInterface, IdAffix, G2PPayloadEnricherInterface,
+    G2PPayloadEnricherFactory, G2PScoreComputeInterface, G2PScoreComputeFactory
+    — NOTE: there is NO \`G2PRegisterDomainServiceInterface\` in this module.
+      Flag CRITICAL on any import of that name.
+
+  openg2p_fastapi_common.service:
+    BaseService
 
 WHAT TO FLAG, AND HOW
 
@@ -80,8 +123,19 @@ For each issue you find, call \`submit_findings\` with severity:
     - A class name doesn't follow the pattern (e.g. G2pRegisterFoo, RegisterFoo, …).
     - __tablename__ doesn't match the contract (typo, wrong pluralisation, missing prefix).
     - An import references a symbol that's not in the documented import surface.
+    - An import targets a name that isn't in the upstream symbol allowlist
+      below (e.g. \`G2PRegisterDomainServiceInterface\` from
+      \`openg2p_registry_core.interfaces\` — that name does NOT exist).
+    - The service class inherits from \`BaseService\` AND
+      \`G2PRegisterDomainService\` — it should inherit from
+      \`G2PRegisterDomainService\` only (which already extends BaseService).
+    - The schema file imports \`G2PRegisterSchema\` from
+      \`openg2p_registry_core.schemas\` — that name is a SQLAlchemy ORM
+      model in \`openg2p_registry_core.models\`, NOT a Pydantic schema base.
+      The Pydantic base class is \`G2PRegisterBaseSchema\`.
     - Inheritance chain is wrong (e.g. G2PRegister<Pascal> doesn't include G2PRegister, or includes G2PIntakeForm).
-    - The service file's \`register_mnemonic\` literal doesn't match the spec's mnemonic.
+    - The service file's method signatures use \`data: dict\` instead of
+      \`payload: dict, extra: list[str] = None\`.
 
   WARNING — drift that probably works but is suboptimal. Examples:
     - Pydantic schema's Optional / non-Optional doesn't match SQLAlchemy nullability.

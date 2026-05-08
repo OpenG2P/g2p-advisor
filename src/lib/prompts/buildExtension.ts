@@ -126,27 +126,141 @@ class G2PIntakeFormHousehold(G2PIntakeForm, G2PRegister, G2PGeo, G2PHousehold):
         return G2PRegisterDomainServiceHousehold().construct_record_name(self.to_dict())
 \`\`\`
 
+PYTHON MODULE NAMING — CRITICAL
+
+Python module names CANNOT contain hyphens — \`from .education-records import …\`
+is a syntax error. Mnemonics may contain hyphens (\`education-records\`,
+\`income-sources\`) but **file names MUST be underscored**:
+
+  - Mnemonic: \`education-records\`
+    File:     \`register_domain/models/education_records.py\`   ← UNDERSCORED
+    Wrong:    \`register_domain/models/education-records.py\`   ← BREAKS PYTHON
+
+This applies to every per-Register file (models, schemas, services). Convert
+hyphens to underscores in the filename portion. Class names + register_mnemonic
+literals + class-attribute references stay using the patterns documented above
+(PascalCase classes, raw mnemonic for the \`register_mnemonic\` literal).
+
 SCHEMAS, SERVICES, FACTORY
 
 For each Register, also produce:
 
-  - \`register_domain/schemas/<mnemonic>.py\` — Pydantic schemas:
-      class G2P<Pascal>Schema(BaseModel) with the per-Register attribute fields.
-      class G2P<Pascal>RegisterSchema(G2PRegisterSchema, G2P<Pascal>Schema): pass
-      class G2P<Pascal>IntakeFormSchema(G2PIntakeFormSchema, G2P<Pascal>Schema): pass
-    Imports: from pydantic import BaseModel; from openg2p_registry_core.schemas import G2PRegisterSchema, G2PIntakeFormSchema.
-    Optional[<python_type>] for nullable columns; <python_type> for non-nullable.
+  - \`register_domain/schemas/<mnemonic>.py\` — Pydantic schemas, taken
+    verbatim from the upstream Farmer Registry Household pattern:
 
-  - \`register_domain/services/<mnemonic>.py\` — minimal domain service:
-      class G2PRegisterDomainService<Pascal>(BaseService, G2PRegisterDomainServiceInterface):
-          register_mnemonic = "<mnemonic>"
-          def construct_search_text(self, data: dict) -> str:
-              # join 2-3 of the most identifying string columns
-              return " ".join(str(data.get(c) or "") for c in [<column names>]).strip()
-          def construct_record_name(self, data: dict) -> str:
-              # human-readable name; pick the first identifying string column
-              return str(data.get("<col>") or "")
-    Imports: from openg2p_fastapi_common.service import BaseService; from openg2p_registry_core.interfaces import G2PRegisterDomainServiceInterface.
+\`\`\`python
+from typing import Optional
+
+from openg2p_registry_core.schemas import (
+    G2PRegisterBaseSchema, G2PGeoSchema,
+    G2PRegisterHistorySchema, G2PGeoHistorySchema,
+    G2PIntakeFormSchemaBase,
+)
+
+
+class G2PSchema<Pascal>:
+    # Per-Register columns. Use Optional[<python_type>] = None for nullable
+    # columns; <python_type> = ... for non-nullable. Field names MUST match
+    # the column \`name\` in the Register spec exactly.
+    household_head: Optional[str] = None
+    size_of_group: Optional[int] = None
+    # ... one line per column …
+
+
+class G2PRegisterSchema<Pascal>(G2PRegisterBaseSchema, G2PGeoSchema, G2PSchema<Pascal>):
+    pass
+
+
+class G2PRegisterHistorySchema<Pascal>(G2PRegisterHistorySchema, G2PGeoHistorySchema, G2PSchema<Pascal>):
+    pass
+
+
+class G2PIntakeFormSchema<Pascal>(G2PIntakeFormSchemaBase, G2PRegisterBaseSchema, G2PGeoSchema, G2PSchema<Pascal>):
+    pass
+\`\`\`
+
+    Rules:
+      - Drop \`G2PGeoSchema\`/\`G2PGeoHistorySchema\` if has_geo_columns is false.
+      - Drop \`G2PIntakeFormSchema<Pascal>\` only if the model file omitted
+        \`G2PIntakeForm<Pascal>\`. Otherwise emit it.
+      - The class name pattern is \`G2PRegisterSchema<Pascal>\`,
+        \`G2PRegisterHistorySchema<Pascal>\`, \`G2PIntakeFormSchema<Pascal>\` —
+        note the word \`Schema\` precedes \`<Pascal>\`, not the other way around.
+
+  - \`register_domain/services/<mnemonic>.py\` — domain service taken
+    verbatim from the upstream Farmer Registry Household pattern:
+
+\`\`\`python
+import logging
+
+from openg2p_registry_core.schemas import ChangeRequestRequestPayload
+from openg2p_registry_core.services import G2PRegisterDomainService
+
+_logger = logging.getLogger("g2p-register-domain-service")
+
+
+class G2PRegisterDomainService<Pascal>(G2PRegisterDomainService):
+    async def validate_domain_attributes(
+        self, change_request_request_payload: ChangeRequestRequestPayload
+    ):
+        _logger.info("Validating <mnemonic> domain attributes")
+        return
+
+    def construct_search_text(self, payload: dict, extra: list[str] = None) -> str:
+        keys = [<2-3 identifying columns from the spec, as quoted strings>]
+        parts = []
+        if extra:
+            parts.extend(str(v).strip() for v in extra if str(v).strip())
+        parts.extend(
+            str(payload.get(k) or "").strip()
+            for k in keys
+            if str(payload.get(k) or "").strip()
+        )
+        return " ".join(parts).strip()
+
+    def construct_record_name(self, payload: dict, extra: list[str] = None) -> str:
+        keys = [<the single most identifying column from the spec, as a quoted string>]
+        parts = []
+        if extra:
+            parts.extend(str(v).strip() for v in extra if str(v).strip())
+        parts.extend(
+            str(payload.get(k) or "").strip()
+            for k in keys
+            if str(payload.get(k) or "").strip()
+        )
+        return " ".join(parts).strip()
+\`\`\`
+
+    UPSTREAM SYMBOLS — CRITICAL
+
+    These are the EXACT symbols available in upstream packages. If you
+    import or reference any name not on this list, the container will
+    crash at import time:
+
+      from openg2p_registry_core.services import G2PRegisterDomainService
+        — concrete class (not "Interface"). Subclass it directly. There is
+          NO module \`openg2p_registry_core.interfaces\` containing register-
+          domain service interfaces. Never write
+          \`from openg2p_registry_core.interfaces import G2PRegisterDomainServiceInterface\`
+          — that name does not exist.
+      from openg2p_registry_core.schemas import (
+          G2PRegisterBaseSchema, G2PRegisterHistorySchema,
+          G2PPersonSchema, G2PPersonHistorySchema,
+          G2PGeoSchema, G2PGeoHistorySchema,
+          G2PIntakeFormSchemaBase,
+          ChangeRequestRequestPayload,
+      )
+      from openg2p_registry_core.models import (
+          G2PRegister, G2PRegisterHistory,
+          G2PPerson, G2PPersonHistory,
+          G2PGeo, G2PGeoHistory,
+      )
+      from openg2p_registry_core.models.g2p_intake_form import G2PIntakeForm
+      from openg2p_fastapi_common.service import BaseService
+
+    Method signatures: \`construct_search_text\` and \`construct_record_name\`
+    take \`payload: dict, extra: list[str] = None\` (NOT \`data: dict\`).
+    Match the upstream signature exactly so the base class's hooks resolve.
 
 DO NOT generate barrel \`__init__.py\` files for \`models/\`, \`schemas/\`,
 \`services/\`, or \`factory/\` — those are produced deterministically by the
