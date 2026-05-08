@@ -109,6 +109,27 @@ function buildFile(args: {
   return fm + header + args.content.trimEnd() + "\n";
 }
 
+/**
+ * How many approved phase report files exist for a given (project, phase).
+ * Used by the Phase 1 prompt to distinguish "Phase 1 genuinely approved
+ * (report saved)" from "current_phase advanced but no report on disk".
+ */
+export async function countApprovedReports(
+  projectId: string,
+  projectName: string,
+  phase: number,
+): Promise<number> {
+  const dir = join(reportsBasePath(), projectDirName(projectId, projectName));
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  const re = new RegExp(`^phase-${phase}-v(\\d+)-`);
+  return entries.filter((name) => re.test(name)).length;
+}
+
 export async function savePhaseReport(args: SavePhaseReportArgs): Promise<SavedPhaseReport> {
   const base = reportsBasePath();
   const projectDir = join(base, projectDirName(args.projectId, args.projectName));

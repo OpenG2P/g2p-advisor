@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, Trash2 } from "lucide-react";
+import { Check, Copy, Download, Trash2 } from "lucide-react";
 import type { ProjectDTO } from "@/lib/types";
 import { ChatBox } from "@/components/ChatBox";
 import { PhaseStrip } from "@/components/PhaseStrip";
@@ -36,6 +36,7 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
   const [viewedPhase, setViewedPhase] = useState<number>(project.current_phase);
   const [reports, setReports] = useState<ReportEntry[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
 
   // Fetch the list of approved reports on mount and whenever phase advances
   // (a fresh approval may have produced a new versioned report).
@@ -84,7 +85,25 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
     <section className="flex flex-1 flex-col overflow-hidden bg-brand-grey-light">
       <div className="border-b border-brand-grey bg-white px-6 py-3">
         <div className="flex items-center justify-between">
-          <h1 className="font-slab text-lg font-semibold">{project.name}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="font-slab text-lg font-semibold">{project.name}</h1>
+            <button
+              onClick={() => {
+                void navigator.clipboard.writeText(project.id);
+                setIdCopied(true);
+                setTimeout(() => setIdCopied(false), 1500);
+              }}
+              title={`Click to copy project ID\n${project.id}`}
+              className="flex items-center gap-1 rounded border border-brand-grey bg-brand-grey-light px-2 py-0.5 font-mono text-[11px] text-brand-black/70 hover:border-brand-blue hover:bg-brand-blue/5 hover:text-brand-blue"
+            >
+              <span>id:&nbsp;{project.id.slice(0, 8)}…</span>
+              {idCopied ? (
+                <Check size={11} className="text-emerald-600" />
+              ) : (
+                <Copy size={11} />
+              )}
+            </button>
+          </div>
           <button
             onClick={() => void handleDelete()}
             disabled={deleting}
@@ -136,6 +155,7 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
               placeholder="Answer the advisor's question, or ask a clarification…"
               accent="yellow"
               kickoffOnEmpty
+              bodyExtras={{ phase: 1 }}
               onWorkingCaseUpdate={(key, value) =>
                 setWorkingCase((prev) => ({ ...prev, [key]: value }))
               }
@@ -143,7 +163,24 @@ export function ProjectView({ project }: { project: ProjectDTO }): JSX.Element {
               uploadEndpoint={`/api/projects/${project.id}/upload`}
             />
           ) : isPhase2Viewed ? (
-            <BuildActivityPanel projectId={project.id} />
+            <div className="flex flex-1 overflow-hidden">
+              <div className="flex flex-1 flex-col overflow-hidden border-r border-brand-grey">
+                <ChatBox
+                  endpoint={`/api/projects/${project.id}/messages`}
+                  placeholder="Answer build questions, paste an error, or ask for clarification…"
+                  accent="orange"
+                  kickoffOnEmpty
+                  bodyExtras={{ phase: 2 }}
+                  onWorkingCaseUpdate={(key, value) =>
+                    setWorkingCase((prev) => ({ ...prev, [key]: value }))
+                  }
+                  onPhaseComplete={(p) => setProgressPhase((cur) => Math.max(cur, p + 1))}
+                />
+              </div>
+              <div className="flex w-[55%] flex-col overflow-hidden">
+                <BuildActivityPanel projectId={project.id} />
+              </div>
+            </div>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8 text-center">
               <div className="max-w-md">

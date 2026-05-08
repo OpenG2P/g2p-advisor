@@ -23,7 +23,7 @@ import "server-only";
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import mammoth from "mammoth";
 import * as XLSX from "xlsx";
-import { getLLM } from "../llm";
+import { getLLM, temperatureParam } from "../llm";
 import { getWikiClient } from "../wiki/client";
 import { parsePlaybook } from "../wiki/playbook";
 import { setWorkingCaseValue } from "./projects";
@@ -327,7 +327,7 @@ export async function extractRequirementsFromDoc(args: {
       { role: "system", content: system },
       { role: "user", content: userMsg },
     ],
-    temperature: 0.1,
+    ...temperatureParam(llm.model, 0.1),
     stream: false,
   });
   const responseText = completion.choices[0]?.message?.content ?? "";

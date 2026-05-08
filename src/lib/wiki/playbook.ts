@@ -28,6 +28,17 @@ export interface PhaseSpec {
   enterWhen: string;
   exitWhen: string;
   discovery: DiscoveryItem[];
+  /**
+   * Ordered list of Activity names extracted from the phase's `### Activities`
+   * section. The orchestrator uses this list as the authoritative ordering
+   * to drive the build — so reordering Activities in the playbook reorders
+   * them in the build, no code change required.
+   *
+   * Format: each `#### N. <activity_name>` heading produces an entry. The
+   * leading number is stripped; the bare snake_case identifier is what
+   * the orchestrator dispatches on (e.g. "compile_extension").
+   */
+  activities: string[];
 }
 
 const PHASE_HEADER_RE = /^## Phase (\d+):\s*(.+?)$/m;
@@ -121,6 +132,42 @@ function parseOneItem(id: string, block: string): DiscoveryItem {
   };
 }
 
+/**
+ * Slice the playbook to a single phase's section. Returns "## Phase N:"
+ * onward up to (but not including) "## Phase N+1:". Falls back to the full
+ * document if the phase header isn't found.
+ *
+ * Used by phase walkthrough services to restrict the playbook context they
+ * pass to the LLM — keeps Phase 1 chat from leaking Phase 2 Discovery items
+ * (and vice versa) just because the model can see them in the prompt.
+ */
+export function sliceByPhaseHeader(text: string, phase: number): string {
+  const startRe = new RegExp(`^## Phase ${phase}:`, "m");
+  const start = text.match(startRe);
+  if (!start || start.index === undefined) return text;
+  const after = text.slice(start.index);
+  const nextRe = new RegExp(`^## Phase ${phase + 1}:`, "m");
+  const next = after.match(nextRe);
+  if (!next || next.index === undefined) return after;
+  return after.slice(0, next.index);
+}
+
+/**
+ * Pull the ordered list of Activity names from the `### Activities` section.
+ * Each Activity is identified by an `#### N. <activity_name>` heading.
+ * Returns the snake_case identifiers in document order. Empty array if no
+ * Activities section is present.
+ */
+function parseActivityNames(phaseBody: string): string[] {
+  const section = extractAfterHeader(phaseBody, "Activities");
+  if (!section) return [];
+  const out: string[] = [];
+  const re = /^####\s+\d+\.\s*([a-z][a-z0-9_]*)\s*$/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(section)) !== null) out.push(m[1]);
+  return out;
+}
+
 export function parsePlaybook(markdown: string): PhaseSpec[] {
   const phases = sliceIntoPhases(markdown);
   return phases.map((p) => {
@@ -135,6 +182,7 @@ export function parsePlaybook(markdown: string): PhaseSpec[] {
       enterWhen: enter?.[1]?.trim() ?? "",
       exitWhen: exit?.[1]?.trim() ?? "",
       discovery: parseDiscoveryItems(p.body),
+      activities: parseActivityNames(p.body),
     };
   });
 }

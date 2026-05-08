@@ -57,6 +57,9 @@ export function BuildActivityPanel({ projectId, canStart = true }: Props): JSX.E
   const [stopping, setStopping] = useState(false);
   const [missing, setMissing] = useState<MissingInput[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Preflight: are all required Phase 2 inputs recorded in working_case?
+  // If not, the Start button is disabled and the missing list is shown.
+  const [preflightReady, setPreflightReady] = useState<boolean | null>(null);
   const lastIdRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -71,16 +74,39 @@ export function BuildActivityPanel({ projectId, canStart = true }: Props): JSX.E
     try {
       const res = await fetch(`/api/projects/${projectId}/build`);
       if (!res.ok) return;
-      const data = (await res.json()) as { job: BuildJob | null };
+      const data = (await res.json()) as {
+        job: BuildJob | null;
+        preflight?: { ready: boolean; missing: MissingInput[] };
+      };
       setJob(data.job);
+      if (data.preflight) {
+        setPreflightReady(data.preflight.ready);
+        // Only auto-show the missing list if the user hasn't already
+        // dismissed it via clicking Start (which sets `missing` from the
+        // POST 422). Otherwise let the chat-side guidance handle it.
+        if (!data.preflight.ready && missing === null) {
+          setMissing(data.preflight.missing);
+        } else if (data.preflight.ready) {
+          setMissing(null);
+        }
+      }
     } catch {
       // ignore — the SSE stream is the live source.
     }
-  }, [projectId]);
+  }, [projectId, missing]);
 
   useEffect(() => {
     void fetchCurrentJob();
   }, [fetchCurrentJob]);
+
+  // Re-poll preflight every 5s while inputs aren't ready, so when the chat
+  // captures the last required Discovery item the Start button enables
+  // without the user having to reload the page.
+  useEffect(() => {
+    if (preflightReady === true) return;
+    const id = setInterval(() => void fetchCurrentJob(), 5_000);
+    return () => clearInterval(id);
+  }, [preflightReady, fetchCurrentJob]);
 
   // SSE subscription — re-opens whenever job.id changes (i.e. on a fresh start).
   useEffect(() => {
@@ -202,7 +228,12 @@ export function BuildActivityPanel({ projectId, canStart = true }: Props): JSX.E
             ) : null}
             <button
               onClick={() => void handleStart()}
-              disabled={starting || isRunning || stopping}
+              disabled={starting || isRunning || stopping || preflightReady === false}
+              title={
+                preflightReady === false
+                  ? "Required Phase 2 inputs are missing — see the list below."
+                  : undefined
+              }
               className="flex items-center gap-1.5 rounded border border-brand-blue bg-brand-blue px-3 py-1 text-xs text-white hover:bg-brand-blue/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {starting || isRunning ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}

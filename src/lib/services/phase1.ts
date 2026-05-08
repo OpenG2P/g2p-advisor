@@ -18,10 +18,10 @@
 import "server-only";
 import { getLLM } from "../llm";
 import { phase1SystemPrompt } from "../prompts/phase1";
-import { parsePlaybook, type DiscoveryItem } from "../wiki/playbook";
+import { parsePlaybook, sliceByPhaseHeader, type DiscoveryItem } from "../wiki/playbook";
 import { setWorkingCaseValue, setProjectPhase, getProject } from "./projects";
 import { appendProjectMessage, listProjectMessages } from "./messages";
-import { savePhaseReport } from "./phaseReports";
+import { countApprovedReports, savePhaseReport } from "./phaseReports";
 import { getWikiClient } from "../wiki/client";
 import { runToolLoop } from "../llm/tools";
 import type { StreamChunk } from "../types";
@@ -85,16 +85,31 @@ export async function streamPhase1Turn(args: {
   const phase1 = phases.find((p) => p.phase === 1);
   const discovery: DiscoveryItem[] = phase1?.discovery ?? [];
 
+  // Slice the playbook text to Phase 1 only. Without this, the LLM has
+  // visibility into Phase 2-5 sections (Build Report shape, Sandbox / Pilot
+  // / Rollout outputs) and can confuse itself — historically resulted in
+  // the model offering a "Build Report" sign-off and pointing at Phase 3
+  // when the implementer was still in Phase 1. The discovery item list is
+  // already Phase 1-only; slicing the playbook text matches.
+  const phase1Body = sliceByPhaseHeader(playbookPage.body, 1);
+
   // wiki/index.md (~18K) and CLAUDE.md (~5K) are intentionally NOT loaded
   // for Project mode — the playbook itself anchors the walkthrough, and
   // brief clarifying questions are handled via wiki_* tools. Deep wiki
   // questions are redirected to Chat mode. See README TODO #7.
 
+  const approvedPhase1ReportCount = await countApprovedReports(
+    project.id,
+    project.name,
+    1,
+  );
   const system = phase1SystemPrompt({
     projectName: project.name,
     workingCase: project.working_case,
     discovery,
-    playbookText: playbookPage.body,
+    playbookText: phase1Body,
+    currentPhase: project.current_phase,
+    approvedPhase1ReportCount,
   });
 
   // For a regular turn: persist the user's message before LLM call so it's
@@ -102,9 +117,9 @@ export async function streamPhase1Turn(args: {
   // For kickoff: do NOT persist anything (there is no user message); inject a
   // synthetic instruction telling the model to greet + start.
   if (!kickoff) {
-    await appendProjectMessage(projectId, "user", userMessage);
+    await appendProjectMessage(projectId, "user", userMessage, 1);
   }
-  const history = await listProjectMessages(projectId, 100);
+  const history = await listProjectMessages(projectId, { limit: 100, phase: 1 });
 
   // Filter out empty assistant messages — see chat/route.ts for the rationale
   // (Gemini and some other providers reject conversations containing them).
@@ -215,7 +230,7 @@ export async function streamPhase1Turn(args: {
         // history for the next turn (see chat/route.ts for full rationale).
         const stripped = stripTags(finalText);
         if (stripped.trim()) {
-          await appendProjectMessage(projectId, "assistant", stripped);
+          await appendProjectMessage(projectId, "assistant", stripped, 1);
         } else {
           console.warn(
             `[phase1] not persisting empty assistant turn for project ${projectId} (would corrupt history).`,

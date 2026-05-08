@@ -39,6 +39,7 @@ interface Args {
   keepGitlabRepos: boolean;
   keepWorkspace: boolean;
   keepCurrentPhase: boolean;
+  clearMessages: boolean;
   dryRun: boolean;
 }
 
@@ -69,6 +70,7 @@ function parseArgs(): Args {
     keepGitlabRepos: false,
     keepWorkspace: false,
     keepCurrentPhase: false,
+    clearMessages: false,
     dryRun: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -85,6 +87,9 @@ function parseArgs(): Args {
         break;
       case "--keep-current-phase":
         out.keepCurrentPhase = true;
+        break;
+      case "--clear-messages":
+        out.clearMessages = true;
         break;
       case "--dry-run":
         out.dryRun = true;
@@ -109,10 +114,17 @@ function parseArgs(): Args {
 
 function printUsage(): void {
   console.log(`
-Full Phase 2 cleanup for one project. Leaves Phase 1 state intact.
+Full Phase 2 cleanup for one project. Leaves Phase 1 state intact by default.
 
   npm run cleanup:phase2 -- --project <project-uuid> \\
-    [--keep-gitlab-repos] [--keep-workspace] [--keep-current-phase] [--dry-run]
+    [--keep-gitlab-repos] [--keep-workspace] [--keep-current-phase] \\
+    [--clear-messages] [--dry-run]
+
+--clear-messages    ALSO delete this project's chat history (project_messages
+                    rows). Use this when the chat has accumulated stale Phase
+                    2/3 hallucinations that the LLM keeps replaying. The
+                    captured Phase 1 facts in working_case are NOT touched —
+                    only the back-and-forth messages.
 `);
 }
 
@@ -192,6 +204,14 @@ async function main(): Promise<void> {
   }
   console.log("");
 
+  console.log(`Chat history cleanup:`);
+  if (args.clearMessages) {
+    console.log(`  · DELETE all project_messages rows for project ${project.id} (Phase 1 working_case stays).`);
+  } else {
+    console.log(`  · skipped (pass --clear-messages to also wipe chat history).`);
+  }
+  console.log("");
+
   const wsRoot = join(workspaceBase(), projectWorkspaceDirName(project.id, project.name));
   console.log(`Workspace cleanup:`);
   if (args.keepWorkspace) {
@@ -246,6 +266,13 @@ async function main(): Promise<void> {
     );
   }
   console.log("  ✓ working_case Phase 2 keys stripped.");
+
+  if (args.clearMessages) {
+    const { rowCount } = await pool.query(`DELETE FROM project_messages WHERE project_id = $1`, [
+      args.projectId,
+    ]);
+    console.log(`  ✓ Deleted ${rowCount ?? 0} project_messages row(s).`);
+  }
 
   // 2. Workspace.
   if (!args.keepWorkspace) {

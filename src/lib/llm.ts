@@ -146,6 +146,18 @@ function modelForMode(mode: LLMMode, provider: LLMProvider): string {
   return process.env.OPENAI_MODEL ?? "gpt-4o-mini";
 }
 
+/**
+ * Some models deprecate the `temperature` request parameter (notably
+ * Anthropic Claude Opus 4.7+, which 400s when temperature is passed).
+ * Returns an object you can spread into a chat-completions request:
+ *   - `{ temperature: <value> }` for models that accept it
+ *   - `{}` for models that don't.
+ */
+export function temperatureParam(model: string, value: number): { temperature?: number } {
+  if (/^claude-opus-4-7/i.test(model)) return {};
+  return { temperature: value };
+}
+
 export function getLLM(mode: LLMMode): LLMConfig {
   const provider = providerForMode(mode);
   const model = modelForMode(mode, provider);

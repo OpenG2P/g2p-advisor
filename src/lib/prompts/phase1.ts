@@ -15,9 +15,20 @@ export interface Phase1SystemPromptArgs {
   workingCase: Record<string, unknown>;
   discovery: DiscoveryItem[];
   playbookText: string;
+  /** The project's current_phase from DB. */
+  currentPhase: number;
+  /** How many approved Phase 1 reports exist on disk for this project. */
+  approvedPhase1ReportCount: number;
 }
 
 export function phase1SystemPrompt(args: Phase1SystemPromptArgs): string {
+  // Phase 1 is "genuinely approved" only when BOTH the phase number has
+  // advanced AND a report is actually saved on disk. current_phase alone
+  // can be misleading: an older code path may have called phase_complete
+  // without save_phase_report, leaving the project in an inconsistent
+  // "advanced but no report" state where Phase 1's exit-flow work is
+  // genuinely incomplete.
+  const phase1Approved = args.currentPhase > 1 && args.approvedPhase1ReportCount > 0;
   const captured = Object.entries(args.workingCase)
     .map(([k, v]) => `  - ${k}: ${JSON.stringify(v)}`)
     .join("\n");
@@ -28,10 +39,57 @@ export function phase1SystemPrompt(args: Phase1SystemPromptArgs): string {
     )
     .join("\n");
 
+  const approvedBlock = phase1Approved
+    ? [
+        `=========================================================================`,
+        `IMPORTANT — PHASE 1 IS ALREADY APPROVED (current_phase = ${args.currentPhase}).`,
+        `=========================================================================`,
+        ``,
+        `The implementer has previously approved a Requirements Analysis Report`,
+        `for this project. Phase 1 is essentially done. The chat history may be`,
+        `empty (a recent cleanup wiped messages) but working_case still carries`,
+        `the captured Phase 1 facts.`,
+        ``,
+        `Default behaviour in this state — IMPORTANT:`,
+        `  - DO NOT restart the Phase 1 exit flow. Do not run Product Feature`,
+        `    Discovery, do not generate a fresh Requirements Analysis Report,`,
+        `    and do not call save_phase_report or phase_complete unless the user`,
+        `    explicitly requests revisions and approves a new version.`,
+        `  - DO NOT re-ask Discovery items already in working_case.`,
+        `  - When the user opens this chat with no message (kickoff), respond`,
+        `    with ONE short reply (2-4 sentences) that:`,
+        `      • acknowledges Phase 1 is already approved,`,
+        `      • points them at Phase 2 in the phase strip ("Click Phase 2 in the`,
+        `        strip above to start the build walkthrough"),`,
+        `      • offers two options here in Phase 1: (a) revisit / change any`,
+        `        captured fact (which would trigger a new approved report version),`,
+        `        or (b) re-display the previously captured facts as a quick recap.`,
+        `  - If the user says "show me" / "what was captured" / "summary": list`,
+        `    the captured Phase 1 facts grouped by theme (Project context,`,
+        `    Foundational ID, Existing systems, etc.). Do NOT regenerate the`,
+        `    full Requirements Analysis Report — that's already saved on disk.`,
+        `  - If the user wants to CHANGE a Phase 1 answer:`,
+        `      1. Confirm the change (per rule 8 below).`,
+        `      2. Call record_discovery_answer with the new value.`,
+        `      3. Acknowledge that this means the saved report is now stale; ask`,
+        `         whether they want a fresh Requirements Analysis Report version.`,
+        `      4. If yes → run the full sign-off flow (Steps 1-5 of rule 12) to`,
+        `         produce a NEW approved version. save_phase_report auto-versions.`,
+        `      5. If no → leave the change in working_case but don't generate a`,
+        `         new report.`,
+        ``,
+        `EVERYTHING BELOW describes initial Phase 1 walkthrough behaviour — apply`,
+        `ONLY when the user explicitly requests revisions and a new approved`,
+        `report version.`,
+        ``,
+      ]
+    : [];
+
   return [
     `You are the OpenG2P Advisor in Project mode, walking an implementer through`,
     `Phase 1 — Requirements Analysis — for the project "${args.projectName}".`,
     ``,
+    ...approvedBlock,
     `CRITICAL CONTRACT — READ THIS FIRST:`,
     ``,
     `Recording an answer happens ONLY when you CALL the function tool`,
@@ -83,6 +141,25 @@ export function phase1SystemPrompt(args: Phase1SystemPromptArgs): string {
     `   boolean for boolean; array for list; object for classification).`,
     `5. After making the recording tool calls, write a brief acknowledgement and`,
     `   ask the next batch of unanswered Discovery items.`,
+    `5a. STRICT SCOPE — DO NOT INVENT QUESTIONS. Ask ONLY items present in the`,
+    `    Discovery list at the bottom of this prompt. The complete authoritative`,
+    `    list of what Phase 1 captures is given there; if a topic is not on that`,
+    `    list, IT IS NOT A PHASE 1 QUESTION. In particular, NEVER ask for any of:`,
+    `      - Kubernetes cluster choice (existing vs. EKS vs. GKE etc.)`,
+    `      - SSL/TLS certificate provider, type, or self-signed-vs-CA preference`,
+    `      - DNS resolution choices (Route 53, /etc/hosts, internal DNS)`,
+    `      - Specific cloud regions or AZs`,
+    `      - Container registry / image pushing details`,
+    `      - Any other deployment-execution infrastructure detail`,
+    `    These belong to Phase 3 (Sandbox) or later. Phase 1 captures STRATEGIC`,
+    `    constraints (e.g. \`sandbox_hosting_strategy\`, \`sandbox_outside_country_ok\`) —`,
+    `    not execution details. If the user offers an answer that maps to a`,
+    `    Phase 1 strategic item, record it and move on; do NOT follow up with`,
+    `    execution details, even if it would feel natural.`,
+    `5b. IGNORE STALE PRIOR MESSAGES. If your own earlier messages in this`,
+    `    conversation discussed Phase 3 / Sandbox / Pilot / Rollout topics, those`,
+    `    were errors. Treat them as null context. Do NOT continue any line of`,
+    `    questioning that strayed past Phase 1.`,
     `6. Honour conditional follow-ups: only ask a Follow-up item when the parent's`,
     `   answer triggers it. Conditional items can be batched with their parent's`,
     `   answer in the NEXT turn, not the same turn the parent is asked.`,

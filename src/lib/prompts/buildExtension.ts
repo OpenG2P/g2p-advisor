@@ -148,30 +148,12 @@ For each Register, also produce:
               return str(data.get("<col>") or "")
     Imports: from openg2p_fastapi_common.service import BaseService; from openg2p_registry_core.interfaces import G2PRegisterDomainServiceInterface.
 
-  - \`register_domain/factory/__init__.py\` — registers every domain service into the factory:
-      from openg2p_fastapi_common.service import BaseService
-      from ..services import (G2PRegisterDomainService<Pascal>, ...)
-      class G2PRegisterDomainFactory(BaseService):
-          def __init__(self):
-              super().__init__()
-              # services self-register via their own __init__; factory just needs
-              # to ensure the package is imported.
-          def get_domain_service(self, mnemonic: str):
-              mapping = { "<mnemonic>": G2PRegisterDomainService<Pascal>, ... }
-              cls = mapping.get((mnemonic or "").lower())
-              return cls() if cls else None
-
-  - \`register_domain/models/__init__.py\` — re-export every generated class:
-      from .<mnemonic_1> import (G2PRegister<Pascal_1>, G2PRegisterHistory<Pascal_1>, G2PIntakeForm<Pascal_1>)
-      from .<mnemonic_2> import ...
-
-  - \`register_domain/services/__init__.py\` — re-export every service:
-      from .<mnemonic_1> import G2PRegisterDomainService<Pascal_1>
-      from .<mnemonic_2> import ...
-
-  - \`register_domain/schemas/__init__.py\` — re-export every schema bundle:
-      from .<mnemonic_1> import G2P<Pascal_1>Schema, G2P<Pascal_1>RegisterSchema, G2P<Pascal_1>IntakeFormSchema
-      from .<mnemonic_2> import ...
+DO NOT generate barrel \`__init__.py\` files for \`models/\`, \`schemas/\`,
+\`services/\`, or \`factory/\` — those are produced deterministically by the
+caller from the full Register list (the LLM only ever sees one Register at
+a time, so it can't write correct barrels anyway). Only emit per-Register
+files: \`models/<mnemonic>.py\`, \`schemas/<mnemonic>.py\`,
+\`services/<mnemonic>.py\`.
 
 OUTPUT — TOOL CALL
 
@@ -188,6 +170,24 @@ Each \`path\` is relative to the package root, no leading slash, no \`..\`
 segments. Each \`content\` is the COMPLETE file body, including a trailing
 newline. Do NOT reply in prose alongside the tool call. Do NOT wrap any
 content in markdown code fences. The tool call IS your only output.
+
+SELF-CHECK BEFORE EMITTING — read the Register spec ONE MORE TIME and
+verify, for the file set you are about to submit:
+
+  - Every column listed for the Register appears as a \`Mapped[...]\` field in
+    the model file's attribute mixin.
+  - Every column's nullable + default match the spec exactly.
+  - The model class names follow the pattern \`G2PRegister<Pascal>\`,
+    \`G2PRegisterHistory<Pascal>\`, \`G2PIntakeForm<Pascal>\`, \`G2P<Pascal>\`.
+  - \`__tablename__\` matches \`g2p_register_<table_plural>\` and the parallel
+    forms for History / IntakeForm.
+  - Imports only reference symbols you can see in the example or in the spec.
+  - You are NOT generating any \`__init__.py\` barrel files (those are produced
+    by the orchestrator deterministically).
+
+If you find any drift, FIX IT before emitting. A separate downstream review
+pass will catch what you miss, but it costs an extra LLM round-trip — get it
+right the first time when you can.
 
 RULES
 

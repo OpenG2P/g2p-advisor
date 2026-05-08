@@ -5,9 +5,14 @@
  *   - currentPhase: the project's progress phase (from DB)
  *   - viewedPhase:  which phase the user is currently looking at (UI state)
  *
- * Tiles are clickable for any phase ≤ currentPhase — that lets the user go
- * back to a completed phase to review the chat history. Future phases are
- * disabled (no content yet).
+ * A tile is clickable when:
+ *   (a) the project has reached this phase (p.n ≤ currentPhase), AND
+ *   (b) the phase has a walkthrough implementation (IMPLEMENTED_PHASES below).
+ *
+ * v0.x ships Phase 1 (Requirements) + Phase 2 (Build). Phases 3-5 are
+ * documented in the playbook but not yet wired into the Advisor — clicking
+ * them would land on a no-op view, so they stay disabled even if a project's
+ * current_phase has advanced past 2.
  */
 
 const PHASES = [
@@ -17,6 +22,8 @@ const PHASES = [
   { n: 4, name: "Pilot" },
   { n: 5, name: "Full Rollout" },
 ];
+
+const IMPLEMENTED_PHASES = new Set([1, 2]);
 
 export interface PhaseStripProps {
   currentPhase: number;
@@ -35,13 +42,14 @@ export function PhaseStrip({
         const isCompleted = p.n < currentPhase;
         const isAtProgress = p.n === currentPhase;
         const isFuture = p.n > currentPhase;
+        const isImplemented = IMPLEMENTED_PHASES.has(p.n);
         const isViewed = p.n === viewedPhase;
-        const isClickable = !isFuture && !!onSelectPhase;
+        const isClickable = !isFuture && isImplemented && !!onSelectPhase;
 
-        // Background priority: viewed > completed > current > future
+        // Background priority: viewed > completed > current > unimplemented > future
         const bg = isViewed
           ? "bg-brand-yellow text-brand-black"
-          : isAtProgress
+          : isAtProgress && isImplemented
             ? "bg-brand-yellow/30 text-brand-black"
             : isCompleted
               ? "bg-brand-grey-light text-brand-black/80"
@@ -49,9 +57,9 @@ export function PhaseStrip({
         const sep = idx < PHASES.length - 1 ? "border-r border-brand-grey" : "";
         const cursor = isClickable
           ? "cursor-pointer hover:brightness-95"
-          : isFuture
-            ? "cursor-not-allowed"
-            : "";
+          : "cursor-not-allowed";
+
+        const stubLabel = !isImplemented ? " (coming soon)" : "";
 
         const content = (
           <>
@@ -59,10 +67,16 @@ export function PhaseStrip({
             <div className="font-medium">
               {isCompleted ? "✓ " : ""}
               {p.name}
-              {isFuture ? " (stub)" : ""}
+              {stubLabel}
             </div>
           </>
         );
+
+        const disabledTitle = !isImplemented
+          ? "Phase walkthrough not yet implemented in v0.x"
+          : isFuture
+            ? "Future phase — not yet reached"
+            : undefined;
 
         const className = `flex-1 px-3 py-2 text-center text-sm transition-[filter] ${bg} ${sep} ${cursor}`;
         return isClickable ? (
@@ -82,8 +96,8 @@ export function PhaseStrip({
           <div
             key={p.n}
             className={className}
-            aria-disabled={isFuture}
-            title={isFuture ? "Future phase — not yet reached" : undefined}
+            aria-disabled={true}
+            title={disabledTitle}
           >
             {content}
           </div>

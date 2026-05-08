@@ -393,13 +393,14 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
     const toolChoice =
       i === 0 && args.forceToolOnFirstIteration ? "required" : "auto";
 
+    const { temperatureParam } = await import("../llm");
     const stream = await args.client.chat.completions.create({
       model: args.model,
       messages,
       tools,
       tool_choice: toolChoice,
       stream: true,
-      temperature,
+      ...temperatureParam(args.model, temperature),
     });
 
     let textBuffer = "";

@@ -23,6 +23,9 @@ export interface ChatBoxProps {
    *  Server is expected to extract Discovery answers from the doc and reply
    *  with a JSON { summary, captured }. */
   uploadEndpoint?: string;
+  /** Extra fields merged into every POST body (e.g. { phase: 2 } so the
+   *  server-side route can dispatch to the right phase handler). */
+  bodyExtras?: Record<string, unknown>;
 }
 
 interface DisplayMessage {
@@ -121,6 +124,7 @@ export function ChatBox({
   accent = "yellow",
   kickoffOnEmpty = false,
   uploadEndpoint,
+  bodyExtras,
 }: ChatBoxProps): JSX.Element {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -149,11 +153,20 @@ export function ChatBox({
 
   // Load history on mount / when endpoint changes; if empty and kickoffOnEmpty,
   // fire the kickoff turn so the user sees an opening welcome.
+  // We append `phase` (from bodyExtras) as a query param so the server-side
+  // GET filters to this phase's messages only — Phase 1 chat doesn't see
+  // Phase 2 thread and vice versa.
+  const historyKey = `${endpoint}|phase=${(bodyExtras?.phase as number | undefined) ?? ""}`;
   useEffect(() => {
-    if (initEndpointRef.current === endpoint) return;
-    initEndpointRef.current = endpoint;
+    if (initEndpointRef.current === historyKey) return;
+    initEndpointRef.current = historyKey;
     void (async () => {
-      const res = await fetch(endpoint);
+      const phase = bodyExtras?.phase as number | undefined;
+      const url =
+        typeof phase === "number"
+          ? `${endpoint}${endpoint.includes("?") ? "&" : "?"}phase=${phase}`
+          : endpoint;
+      const res = await fetch(url);
       const data = (await res.json()) as { messages: MessageDTO[] };
       const initial = data.messages.map((m) => ({
         role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
@@ -165,7 +178,7 @@ export function ChatBox({
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint]);
+  }, [historyKey]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -288,7 +301,7 @@ export function ChatBox({
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, ...(bodyExtras ?? {}) }),
       });
 
       if (!res.ok || !res.body) {

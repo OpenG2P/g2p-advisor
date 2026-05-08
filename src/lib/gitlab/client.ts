@@ -64,6 +64,10 @@ export interface GitLabProject {
   http_url_to_repo: string;
   default_branch: string | null;
   container_registry_enabled: boolean;
+  /** ISO timestamp set by GitLab when the project is queued for deletion. */
+  marked_for_deletion_at?: string | null;
+  /** Same signal, set on some endpoints. */
+  marked_for_deletion_on?: string | null;
 }
 
 export interface GitLabPipeline {
@@ -237,13 +241,37 @@ export class GitLabClient {
   /**
    * Create-if-missing a private project named `name` under `groupId`. Default
    * branch `develop`. Container Registry enabled. Idempotent.
+   *
+   * Refuses to use a project that is in GitLab's deletion grace period —
+   * these projects respond to lookups by their old path but reject pushes
+   * (403 "You are not allowed to push code to this project"). On gitlab.com
+   * Free, deleted projects sit in this state for ~7 days. The clear error
+   * tells the implementer to either wait or pick a different mnemonic.
    */
   async ensureProject(groupId: number, name: string): Promise<GitLabProject> {
     const parent = await this.getParentGroup();
     const subgroup = await request<GitLabGroup>(this.config, `/groups/${groupId}`);
     const fullPath = `${subgroup.full_path}/${name}`;
     const existing = await this.getProjectByPath(fullPath);
-    if (existing) return existing;
+    if (existing) {
+      if (
+        existing.marked_for_deletion_at ||
+        existing.marked_for_deletion_on ||
+        existing.path_with_namespace.includes("-deletion_scheduled-")
+      ) {
+        throw new GitLabError(
+          `Project ${fullPath} is in GitLab's deletion grace period ` +
+            `(scheduled for ${existing.marked_for_deletion_at ?? existing.marked_for_deletion_on ?? "deletion"}). ` +
+            `Pushes will fail with 403 until the deletion completes (~7 days on gitlab.com Free), ` +
+            `or you manually permanently-delete it via the GitLab UI, ` +
+            `or you use a different registry_mnemonic for this build.`,
+          409,
+          fullPath,
+          existing,
+        );
+      }
+      return existing;
+    }
 
     return request<GitLabProject>(this.config, `/projects`, {
       method: "POST",
