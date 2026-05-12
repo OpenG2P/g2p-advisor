@@ -2,7 +2,9 @@
 node_modules/
 .next/
 out/
-build/
+# Anchor to repo root so it only ignores the top-level build/ output dir,
+# NOT src/lib/build/ which is real source code (orchestrator, codegen, etc.).
+/build/
 dist/
 
 # --- Environment & secrets (NEVER commit) -----------------------------------
