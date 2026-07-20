@@ -35,7 +35,7 @@
 import "server-only";
 import OpenAI from "openai";
 
-export type LLMProvider = "openai" | "groq" | "gemini" | "anthropic";
+export type LLMProvider = "openai" | "groq" | "gemini" | "anthropic" | "openrouter";
 export type LLMMode = "chat" | "project" | "build";
 
 export interface LLMConfig {
@@ -50,8 +50,11 @@ const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai
 // Auth uses the standard `Authorization: Bearer <key>` header that the OpenAI
 // SDK sends. See https://docs.anthropic.com/en/api/openai-sdk
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/";
+// OpenRouter — unified OpenAI-compatible gateway to many vendors' models.
+// Model names use `<vendor>/<model>` slugs (e.g. anthropic/claude-sonnet-4.5).
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
-const VALID_PROVIDERS: readonly LLMProvider[] = ["openai", "groq", "gemini", "anthropic"];
+const VALID_PROVIDERS: readonly LLMProvider[] = ["openai", "groq", "gemini", "anthropic", "openrouter"];
 
 const globalForLLM = globalThis as unknown as {
   _llmClients?: Map<LLMProvider, OpenAI>;
@@ -90,6 +93,21 @@ function clientFor(provider: LLMProvider): OpenAI {
       );
     }
     client = new OpenAI({ apiKey, baseURL: ANTHROPIC_BASE_URL });
+  } else if (provider === "openrouter") {
+    const apiKey = process.env.OPENROUTER_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "OPENROUTER_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'openrouter'.",
+      );
+    }
+    client = new OpenAI({
+      apiKey,
+      baseURL: OPENROUTER_BASE_URL,
+      defaultHeaders: {
+        "HTTP-Referer": "https://github.com/OpenG2P/g2p-advisor-v2",
+        "X-Title": "g2p-advisor",
+      },
+    });
   } else {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
@@ -138,11 +156,13 @@ function modelForMode(mode: LLMMode, provider: LLMProvider): string {
     if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
     if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-pro";
     if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+    if (provider === "openrouter") return process.env.OPENROUTER_MODEL ?? "anthropic/claude-sonnet-4.5";
     return process.env.OPENAI_MODEL ?? "gpt-4o";
   }
   if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
   if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
   if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+  if (provider === "openrouter") return process.env.OPENROUTER_MODEL ?? "anthropic/claude-sonnet-4.5";
   return process.env.OPENAI_MODEL ?? "gpt-4o-mini";
 }
 
