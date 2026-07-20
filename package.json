@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "ask": "tsx --conditions=react-server scripts/ask.ts",
+    "build:embeddings": "tsx --conditions=react-server scripts/build-embeddings.ts",
     "migrate": "tsx scripts/migrate.ts",
     "seed:phase2": "tsx scripts/seed-phase2-inputs.ts",
     "cleanup:phase2": "tsx scripts/cleanup-phase2.ts",
@@ -16,6 +17,7 @@
     "db:down": "docker-compose -f docker/docker-compose.yml down"
   },
   "dependencies": {
+    "@xenova/transformers": "^2.17.2",
     "dotenv": "^16.4.5",
     "gray-matter": "^4.0.3",
     "lucide-react": "^0.460.0",

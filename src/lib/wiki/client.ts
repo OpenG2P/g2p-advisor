@@ -14,6 +14,7 @@ import "server-only";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import matter from "gray-matter";
+import { cosine, embedText, loadEmbeddingIndex } from "./embeddings";
 
 const WIKI_PATH = process.env.WIKI_PATH ?? "../g2p-wiki";
 
@@ -236,6 +237,15 @@ function bm25Idf(term: string, index: Bm25Index): number {
   return Math.log(1 + (index.N - n + 0.5) / (n + 0.5));
 }
 
+/** Rank a slug→score map: highest score gets rank 1. Ties broken by slug for
+ *  determinism. Returns slug→rank (1-based). Used for Reciprocal Rank Fusion. */
+function rankByScore(scores: Map<string, number>): Map<string, number> {
+  const sorted = [...scores.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const ranks = new Map<string, number>();
+  sorted.forEach(([slug], i) => ranks.set(slug, i + 1));
+  return ranks;
+}
+
 /** ~600-char excerpt centred on the earliest query-term hit, snapped to
  *  paragraph boundaries so the model sees a coherent block. */
 function buildExcerpt(body: string, queryTerms: string[]): string {
@@ -295,6 +305,12 @@ async function loadAllPages(): Promise<PageCacheEntry> {
   return entry;
 }
 
+/** All searchable wiki pages (concept/entity/source/comparison/playbook/flow).
+ *  Used by the embedding build script. */
+export async function getAllSearchablePages(): Promise<WikiPage[]> {
+  return (await loadAllPages()).pages;
+}
+
 class FilesystemWikiClient implements WikiClient {
   async getPlaybook(product: string): Promise<WikiPage | null> {
     // Convention: playbooks are mirrored as wiki/playbooks/playbook-<product>-use-case-implementation.md
@@ -313,32 +329,57 @@ class FilesystemWikiClient implements WikiClient {
     const queryTerms = [...new Set(tokenize(query))];
     if (queryTerms.length === 0) return [];
 
-    // Precompute IDF once per query term.
+    // ── BM25 keyword scores ──────────────────────────────────────────────
     const termIdf = new Map<string, number>();
     for (const t of queryTerms) termIdf.set(t, bm25Idf(t, index));
-
     const avgdl = index.avgdl || 1;
-    const hits: SearchHit[] = [];
+    const bm25Scores = new Map<string, number>();
     for (const doc of index.docs) {
       let score = 0;
       for (const t of queryTerms) {
         const tf = doc.tf.get(t);
         if (!tf) continue;
-        // Okapi BM25: idf · tf·(k1+1) / (tf + k1·(1 − b + b·dl/avgdl)).
         const denom = tf + BM25_K1 * (1 - BM25_B + BM25_B * (doc.dl / avgdl));
         score += (termIdf.get(t) ?? 0) * ((tf * (BM25_K1 + 1)) / denom);
       }
-      if (score <= 0) continue;
-      hits.push({
-        slug: doc.page.slug,
-        type: doc.page.type,
-        title: doc.page.title,
-        score,
-        excerpt: buildExcerpt(doc.page.body, queryTerms),
-      });
+      if (score > 0) bm25Scores.set(doc.page.slug, score);
     }
-    hits.sort((a, b) => b.score - a.score);
-    return hits.slice(0, limit);
+
+    // ── Embedding semantic scores (optional; falls back to BM25-only) ─────
+    const embScores = new Map<string, number>();
+    try {
+      const embIndex = await loadEmbeddingIndex();
+      if (embIndex && embIndex.vectors.size > 0) {
+        const qvec = await embedText(query, true);
+        for (const [slug, vec] of embIndex.vectors) embScores.set(slug, cosine(qvec, vec));
+      }
+    } catch {
+      // Embedding path unavailable (no index / model) — BM25 alone still works.
+    }
+
+    // ── Reciprocal Rank Fusion of the two ranked lists ───────────────────
+    const RRF_K = 60;
+    const bm25Rank = rankByScore(bm25Scores);
+    const embRank = rankByScore(embScores);
+    const candidates = new Set<string>([...bm25Scores.keys(), ...embScores.keys()]);
+    const fused: { slug: string; score: number }[] = [];
+    for (const slug of candidates) {
+      let s = 0;
+      const rb = bm25Rank.get(slug);
+      const re = embRank.get(slug);
+      if (rb) s += 1 / (RRF_K + rb);
+      if (re) s += 1 / (RRF_K + re);
+      fused.push({ slug, score: s });
+    }
+    fused.sort((a, b) => b.score - a.score);
+
+    const hits: SearchHit[] = [];
+    for (const { slug, score } of fused.slice(0, limit)) {
+      const page = cache.bySlug.get(slug);
+      if (!page) continue;
+      hits.push({ slug, type: page.type, title: page.title, score, excerpt: buildExcerpt(page.body, queryTerms) });
+    }
+    return hits;
   }
 
   async listByType(type: PageType): Promise<WikiPageRef[]> {

@@ -71,3 +71,4 @@ Desktop.ini
 # vars to relocate.
 phase-reports/
 content-gaps.md
+/data/wiki-embeddings.json
