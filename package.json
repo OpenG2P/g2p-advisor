@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "ask": "tsx --conditions=react-server scripts/ask.ts",
     "migrate": "tsx scripts/migrate.ts",
     "seed:phase2": "tsx scripts/seed-phase2-inputs.ts",
     "cleanup:phase2": "tsx scripts/cleanup-phase2.ts",
@@ -41,6 +42,7 @@
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.18",
     "postcss": "^8.4.49",
+    "server-only": "^0.0.1",
     "tailwindcss": "^3.4.15",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

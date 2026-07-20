@@ -133,9 +133,9 @@ const MODEL_ENV: Record<LLMMode, string> = {
 // inheriting "openai" from the cheap-default. Chat / Project still default to
 // "openai" for backward compatibility.
 const PROVIDER_DEFAULT: Record<LLMMode, LLMProvider> = {
-  chat: "openai",
-  project: "openai",
-  build: "anthropic",
+  chat: "openrouter",
+  project: "openrouter",
+  build: "openrouter",
 };
 
 function providerForMode(mode: LLMMode): LLMProvider {

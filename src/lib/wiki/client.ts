@@ -179,10 +179,87 @@ async function readPageFile(absPath: string): Promise<WikiPage | null> {
  */
 const CACHE_TTL_MS = 30_000;
 
+// ─── BM25 ranking ────────────────────────────────────────────────────────
+// Okapi BM25 with a title-field boost (BM25F-lite): title tokens count
+// TITLE_WEIGHT times, so an on-topic title outranks a long page that merely
+// mentions the term in passing. Replaces the earlier ad-hoc term-count score.
+const BM25_K1 = 1.5; // term-frequency saturation
+const BM25_B = 0.75; // length-normalisation strength
+const TITLE_WEIGHT = 3; // title tokens counted this many times vs body
+
+/** Lowercase, split on runs of non-token chars, keeping alphanumerics plus
+ *  `. _ / + -` so version strings ("4.0.0"), paths, and hyphenated slugs
+ *  survive as single tokens. */
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9._/+-]+/)
+    .filter((t) => t.length >= 2);
+}
+
+interface Bm25Doc {
+  page: WikiPage;
+  tf: Map<string, number>; // weighted term frequency (title×TITLE_WEIGHT + body)
+  dl: number; // weighted document length
+}
+
+interface Bm25Index {
+  docs: Bm25Doc[];
+  df: Map<string, number>; // document frequency per term
+  avgdl: number;
+  N: number;
+}
+
+function buildBm25Index(pages: WikiPage[]): Bm25Index {
+  const docs: Bm25Doc[] = [];
+  const df = new Map<string, number>();
+  let totalDl = 0;
+
+  for (const page of pages) {
+    const titleTokens = tokenize(page.title);
+    const bodyTokens = tokenize(page.body);
+    const tf = new Map<string, number>();
+    for (const tok of titleTokens) tf.set(tok, (tf.get(tok) ?? 0) + TITLE_WEIGHT);
+    for (const tok of bodyTokens) tf.set(tok, (tf.get(tok) ?? 0) + 1);
+    const dl = titleTokens.length * TITLE_WEIGHT + bodyTokens.length;
+    totalDl += dl;
+    for (const term of tf.keys()) df.set(term, (df.get(term) ?? 0) + 1);
+    docs.push({ page, tf, dl });
+  }
+
+  return { docs, df, avgdl: docs.length > 0 ? totalDl / docs.length : 0, N: docs.length };
+}
+
+function bm25Idf(term: string, index: Bm25Index): number {
+  const n = index.df.get(term) ?? 0;
+  // +1 inside the log keeps IDF non-negative even for very common terms.
+  return Math.log(1 + (index.N - n + 0.5) / (n + 0.5));
+}
+
+/** ~600-char excerpt centred on the earliest query-term hit, snapped to
+ *  paragraph boundaries so the model sees a coherent block. */
+function buildExcerpt(body: string, queryTerms: string[]): string {
+  const bodyLower = body.toLowerCase();
+  let center = -1;
+  for (const t of queryTerms) {
+    const i = bodyLower.indexOf(t);
+    if (i >= 0 && (center < 0 || i < center)) center = i;
+  }
+  if (center < 0) center = 0;
+  const rawStart = Math.max(0, center - 200);
+  const rawEnd = Math.min(body.length, center + 400);
+  const prevBreak = body.lastIndexOf("\n\n", rawStart);
+  const start = prevBreak >= 0 && rawStart - prevBreak < 200 ? prevBreak + 2 : rawStart;
+  const nextBreak = body.indexOf("\n\n", rawEnd);
+  const end = nextBreak >= 0 && nextBreak - rawEnd < 200 ? nextBreak : rawEnd;
+  return body.slice(start, end).trim();
+}
+
 interface PageCacheEntry {
   builtAt: number;
   pages: WikiPage[];
   bySlug: Map<string, WikiPage>;
+  bm25: Bm25Index;
 }
 
 const globalForWiki = globalThis as unknown as { _wikiCache?: PageCacheEntry };
@@ -213,7 +290,7 @@ async function loadAllPages(): Promise<PageCacheEntry> {
     if (p.slug) bySlug.set(p.slug, p);
   }
 
-  const entry: PageCacheEntry = { builtAt: Date.now(), pages, bySlug };
+  const entry: PageCacheEntry = { builtAt: Date.now(), pages, bySlug, bm25: buildBm25Index(pages) };
   globalForWiki._wikiCache = entry;
   return entry;
 }
@@ -232,71 +309,33 @@ class FilesystemWikiClient implements WikiClient {
 
   async search(query: string, limit = 10): Promise<SearchHit[]> {
     const cache = await loadAllPages();
-    // Tokenization preserves dots so version strings like "4.0.0" survive as
-    // single tokens. Also preserves slashes (paths) and a few other chars
-    // that show up in identifiers. Strips quotes, brackets, punctuation that
-    // wouldn't help a substring match.
-    const terms = query
-      .toLowerCase()
-      .split(/\s+/)
-      .map((t) => t.replace(/[^a-z0-9._/+\-_]/g, ""))
-      .filter((t) => t.length >= 2);
-    if (terms.length === 0) return [];
+    const index = cache.bm25;
+    const queryTerms = [...new Set(tokenize(query))];
+    if (queryTerms.length === 0) return [];
 
+    // Precompute IDF once per query term.
+    const termIdf = new Map<string, number>();
+    for (const t of queryTerms) termIdf.set(t, bm25Idf(t, index));
+
+    const avgdl = index.avgdl || 1;
     const hits: SearchHit[] = [];
-    for (const page of cache.pages) {
-      const titleLower = page.title.toLowerCase();
-      const bodyLower = page.body.toLowerCase();
-      let bodyScore = 0;
-      let titleHits = 0;
-      let bestExcerptStart = -1;
-      let bestExcerptScore = -1;
-      for (const t of terms) {
-        let from = 0;
-        let perTermBodyHits = 0;
-        while (true) {
-          const i = bodyLower.indexOf(t, from);
-          if (i < 0) break;
-          perTermBodyHits++;
-          if (perTermBodyHits > bestExcerptScore) {
-            bestExcerptScore = perTermBodyHits;
-            bestExcerptStart = i;
-          }
-          from = i + t.length;
-        }
-        // Cap per-term body contribution at 5 — long pages that mention the
-        // term many times shouldn't drown out shorter, more on-point pages.
-        // Hits 1..5 each contribute 1 to the score; hits 6+ contribute 0.
-        // (An earlier comment claimed sqrt-style decay; the implementation
-        // is a hard cap, which is simpler and behaves well in practice.)
-        bodyScore += Math.min(perTermBodyHits, 5);
-        if (titleLower.includes(t)) titleHits++;
+    for (const doc of index.docs) {
+      let score = 0;
+      for (const t of queryTerms) {
+        const tf = doc.tf.get(t);
+        if (!tf) continue;
+        // Okapi BM25: idf · tf·(k1+1) / (tf + k1·(1 − b + b·dl/avgdl)).
+        const denom = tf + BM25_K1 * (1 - BM25_B + BM25_B * (doc.dl / avgdl));
+        score += (termIdf.get(t) ?? 0) * ((tf * (BM25_K1 + 1)) / denom);
       }
-      // Title hits are strong evidence the page is on-topic. Weight them
-      // heavily relative to body mentions.
-      const score = bodyScore + titleHits * 15;
-      if (score > 0) {
-        // Excerpt = ~600 chars centred on the best hit, snapped to the nearest
-        // paragraph boundary so the model sees a coherent block instead of a
-        // sentence cut mid-word.
-        const center = bestExcerptStart >= 0 ? bestExcerptStart : 0;
-        const rawStart = Math.max(0, center - 200);
-        const rawEnd = Math.min(page.body.length, center + 400);
-        // Snap start back to the previous double newline (paragraph break) if any.
-        const prevBreak = page.body.lastIndexOf("\n\n", rawStart);
-        const start = prevBreak >= 0 && rawStart - prevBreak < 200 ? prevBreak + 2 : rawStart;
-        // Snap end forward to the next double newline.
-        const nextBreak = page.body.indexOf("\n\n", rawEnd);
-        const end = nextBreak >= 0 && nextBreak - rawEnd < 200 ? nextBreak : rawEnd;
-        const excerpt = page.body.slice(start, end).trim();
-        hits.push({
-          slug: page.slug,
-          type: page.type,
-          title: page.title,
-          score,
-          excerpt,
-        });
-      }
+      if (score <= 0) continue;
+      hits.push({
+        slug: doc.page.slug,
+        type: doc.page.type,
+        title: doc.page.title,
+        score,
+        excerpt: buildExcerpt(doc.page.body, queryTerms),
+      });
     }
     hits.sort((a, b) => b.score - a.score);
     return hits.slice(0, limit);
