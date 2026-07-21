@@ -1,0 +1,22 @@
+{
+  "persona": "operator",
+  "description": "A government administrator who operates a live OpenG2P deployment day-to-day — registry, PBMS, G2P Bridge, SPAR, staff/ID admin. Has no engineering role; asks 'how do I do X' and expects concrete, step-by-step answers. This bank is the advisor's operator eval set: every question is both a gap probe and a regression test.",
+  "weight": 4,
+  "questions": [
+    { "id": "registry-correct-record", "area": "registry", "q": "A beneficiary's record has a wrong date of birth after registration. How do I correct it, and does the correction need approval?" },
+    { "id": "registry-deduplicate", "area": "registry", "q": "The system flagged two records as possible duplicates of the same person. How do I review and merge or reject them?" },
+    { "id": "registry-eligibility-cycle", "area": "registry", "q": "How do I run and approve an eligibility cycle so a programme's beneficiary list gets recalculated?" },
+    { "id": "registry-export-list", "area": "registry", "q": "How do I export the current list of enrolled beneficiaries for one programme?" },
+    { "id": "pbms-create-cycle", "area": "pbms", "q": "How do I create a new disbursement cycle and approve the payments in it?" },
+    { "id": "pbms-failed-payment", "area": "pbms", "q": "A payment to a beneficiary was returned by the bank. How do I see why and re-issue it?" },
+    { "id": "pbms-reconcile", "area": "pbms", "q": "How do I reconcile our disbursement records against the payment provider's settlement report?" },
+    { "id": "bridge-batch-status", "area": "g2p-bridge", "q": "How do I check the status of a disbursement batch that we sent through G2P Bridge?" },
+    { "id": "bridge-retry-failed", "area": "g2p-bridge", "q": "Some payments in a G2P Bridge batch failed at the bank. How do I retry just those?" },
+    { "id": "spar-bene-update-fa", "area": "spar", "q": "How does a beneficiary register or change the bank account (financial address) their payments go to?" },
+    { "id": "spar-bulk-link-fa", "area": "spar", "q": "For beneficiaries who cannot self-register, how do I bulk-link their financial addresses in SPAR? Can a bank or partner do this for us via an API?" },
+    { "id": "spar-add-bank", "area": "spar", "q": "How do I add a new bank or wallet provider to the directory beneficiaries choose from when entering their account?" },
+    { "id": "id-configure-auth", "area": "identity", "q": "How do I configure beneficiary login so they authenticate with our national ID (MOSIP / eSignet)?" },
+    { "id": "admin-add-staff", "area": "administration", "q": "How do I add a new staff user and give them the right roles and permissions?" },
+    { "id": "admin-backup-restore", "area": "administration", "q": "How do I back up the registry and payment data, and how would I restore it after a failure?" }
+  ]
+}

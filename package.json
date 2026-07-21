@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "ask": "tsx --conditions=react-server scripts/ask.ts",
+    "persona": "tsx --conditions=react-server scripts/persona.ts",
     "build:embeddings": "tsx --conditions=react-server scripts/build-embeddings.ts",
     "migrate": "tsx scripts/migrate.ts",
     "seed:phase2": "tsx scripts/seed-phase2-inputs.ts",
