@@ -46,6 +46,15 @@ export async function appendProjectMessage(
   );
 }
 
+/**
+ * Delete a user's entire chat thread (the "New conversation" / clear action).
+ * Feedback rows survive — migration 0006 sets answer_feedback.chat_message_id
+ * to NULL rather than cascading, and the feedback text is denormalised.
+ */
+export async function clearChatMessages(userId: string): Promise<void> {
+  await query(`DELETE FROM chat_messages WHERE user_id = $1`, [userId]);
+}
+
 export async function listChatMessages(userId: string, limit = 200): Promise<MessageDTO[]> {
   return query<MessageDTO>(
     `SELECT id, role, content, created_at
@@ -69,7 +78,9 @@ export async function appendChatMessage(
      RETURNING id`,
     [userId, role, content, JSON.stringify(opts.trace ?? []), opts.model ?? null],
   );
-  return rows[0]?.id ?? 0;
+  // pg returns BIGSERIAL as a string — coerce so the client's numeric id check
+  // (and the feedback control's gating) works.
+  return Number(rows[0]?.id ?? 0);
 }
 
 /**

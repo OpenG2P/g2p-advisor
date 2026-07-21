@@ -3,7 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Download, Paperclip, ThumbsUp, ThumbsDown } from "lucide-react";
+import { Download, Paperclip, ThumbsUp, ThumbsDown, Plus } from "lucide-react";
 import type { MessageDTO, StreamChunk } from "@/lib/types";
 
 export interface ChatBoxProps {
@@ -29,6 +29,9 @@ export interface ChatBoxProps {
   /** When set, show a 👍/👎 feedback control under completed assistant answers.
    *  Only "chat" is supported server-side today. */
   feedbackMode?: "chat";
+  /** When true, show a "New conversation" button that DELETEs the endpoint to
+   *  clear the thread. Mitigates history-context drift; also lets a user reset. */
+  clearable?: boolean;
 }
 
 interface DisplayMessage {
@@ -225,6 +228,7 @@ export function ChatBox({
   uploadEndpoint,
   bodyExtras,
   feedbackMode,
+  clearable,
 }: ChatBoxProps): JSX.Element {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -271,7 +275,9 @@ export function ChatBox({
       const initial = data.messages.map((m) => ({
         role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
         content: m.content,
-        id: m.id,
+        // pg returns BIGSERIAL ids as strings; coerce so the numeric-id gate
+        // on the feedback control passes.
+        id: m.id == null ? undefined : Number(m.id),
       }));
       setMessages(initial);
       if (kickoffOnEmpty && initial.length === 0) {
@@ -352,6 +358,18 @@ export function ChatBox({
     // Add an assistant placeholder only — no user bubble for kickoff.
     setMessages((m) => [...m, { role: "assistant", content: "", streaming: true }]);
     await runStreamPost("");
+  }
+
+  async function handleClear(): Promise<void> {
+    if (busy) return;
+    if (!window.confirm("Start a new conversation? This clears the current chat history.")) return;
+    try {
+      await fetch(endpoint, { method: "DELETE" });
+    } catch {
+      // best-effort; clear the UI regardless so the user gets a fresh thread
+    }
+    setMessages([]);
+    setInput("");
   }
 
   async function send(): Promise<void> {
@@ -465,6 +483,19 @@ export function ChatBox({
 
   return (
     <div className="flex h-full flex-col">
+      {clearable && messages.length > 0 ? (
+        <div className="flex justify-end border-b border-brand-grey bg-white px-4 py-1.5">
+          <button
+            type="button"
+            onClick={handleClear}
+            disabled={busy}
+            className="flex items-center gap-1 rounded px-2 py-1 text-xs text-brand-black/60 hover:text-brand-orange disabled:opacity-50"
+            title="Clear this conversation and start fresh (recommended if answers drift off-topic)"
+          >
+            <Plus size={13} /> New conversation
+          </button>
+        </div>
+      ) : null}
       <div ref={scrollerRef} className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 ? (
           <div className="text-sm text-brand-black/50">

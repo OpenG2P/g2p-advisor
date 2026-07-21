@@ -14,7 +14,7 @@ import { currentUser } from "@/lib/auth";
 import { getLLM } from "@/lib/llm";
 import { chatSystemPrompt } from "@/lib/prompts/chat";
 import { getWikiClient } from "@/lib/wiki/client";
-import { appendChatMessage, listChatMessages } from "@/lib/services/messages";
+import { appendChatMessage, listChatMessages, clearChatMessages } from "@/lib/services/messages";
 import { runToolLoop } from "@/lib/llm/tools";
 import { buildRetrievalTrace } from "@/lib/wiki/trace";
 import { appendContentGap } from "@/lib/services/contentGaps";
@@ -24,6 +24,15 @@ export async function GET(): Promise<Response> {
   const user = await currentUser();
   const messages = await listChatMessages(user.id);
   return NextResponse.json({ messages });
+}
+
+// "New conversation" — clear the user's chat thread. Feedback is preserved
+// (migration 0006). This is the mitigation for history-context drift: a fresh
+// thread means no accumulated context to pull the model off-ground.
+export async function DELETE(): Promise<Response> {
+  const user = await currentUser();
+  await clearChatMessages(user.id);
+  return NextResponse.json({ ok: true });
 }
 
 export async function POST(req: Request): Promise<Response> {

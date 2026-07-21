@@ -57,9 +57,11 @@ export const WIKI_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "wiki_search",
       description:
-        "Substring search across all wiki page bodies. Returns ranked matches with slug, title, type, and a short " +
-        "excerpt. Use this when you don't know the exact slug — search by topic keywords, then call wiki_get_page on " +
-        "the most relevant hit(s).",
+        "Search across all wiki page bodies. Returns ranked matches (slug, title, type, short excerpt) AND `top_page` " +
+        "— the FULL body of the #1 hit, inlined so you can answer immediately without a second call. READ `top_page.body` " +
+        "before concluding anything: the excerpts are tiny and a fact you need is often in the body, not the excerpt. " +
+        "Only conclude 'the wiki doesn't cover this' after reading top_page.body and it genuinely lacks the answer. " +
+        "Call wiki_get_page on other hits when you need more than the top page.",
       parameters: {
         type: "object",
         properties: {
@@ -618,7 +620,22 @@ async function dispatchTool(
       const rawLimit = typeof parsed.limit === "number" ? parsed.limit : 15;
       const limit = Math.max(1, Math.min(40, rawLimit));
       const hits = await wiki.search(query, limit);
-      return JSON.stringify({ query, limit, hits });
+      // Auto-fetch the top-ranked page's body and inline it. Small models often
+      // skip wiki_get_page and answer from the 200-char excerpt alone — wrongly
+      // concluding "the wiki doesn't cover this" even when the answer sits in
+      // the #1 hit's body (the IIITB "where is OpenG2P based" case). Inlining the
+      // top page removes the dependence on the model choosing to open it. Capped
+      // to bound token cost; the model still opens others via wiki_get_page.
+      let top_page: { slug: string; title: string; body: string } | undefined;
+      if (hits.length > 0) {
+        const page = await wiki.getPage(hits[0].slug);
+        if (page) {
+          const CAP = 4000;
+          const body = page.body.length > CAP ? `${page.body.slice(0, CAP)}\n…[truncated — wiki_get_page for full body]` : page.body;
+          top_page = { slug: page.slug, title: page.title, body };
+        }
+      }
+      return JSON.stringify({ query, limit, hits, top_page });
     }
 
     if (name === "wiki_list_by_type") {
