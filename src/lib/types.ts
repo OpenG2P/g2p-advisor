@@ -32,5 +32,5 @@ export type StreamChunk =
   | { type: "delta"; text: string }
   | { type: "working_case_update"; key: string; value: unknown }
   | { type: "phase_complete"; phase: number }
-  | { type: "done" }
+  | { type: "done"; messageId?: number }
   | { type: "error"; message: string };

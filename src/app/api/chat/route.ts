@@ -16,6 +16,7 @@ import { chatSystemPrompt } from "@/lib/prompts/chat";
 import { getWikiClient } from "@/lib/wiki/client";
 import { appendChatMessage, listChatMessages } from "@/lib/services/messages";
 import { runToolLoop } from "@/lib/llm/tools";
+import { buildRetrievalTrace } from "@/lib/wiki/trace";
 import { appendContentGap } from "@/lib/services/contentGaps";
 import type { StreamChunk } from "@/lib/types";
 
@@ -85,8 +86,16 @@ export async function POST(req: Request): Promise<Response> {
         // Don't persist empty/whitespace-only assistant turns — they'd poison
         // the next turn's history (see the empty-message-filter above for why).
         const trimmed = result.finalText.trim();
+        let messageId: number | undefined;
         if (trimmed) {
-          await appendChatMessage(user.id, "assistant", result.finalText);
+          // Reconstruct which wiki pages retrieval surfaced / the model opened,
+          // and store it on the message so the feedback endpoint can attach it
+          // to any 👍/👎 the user later gives this answer.
+          const trace = await buildRetrievalTrace(result.toolCalls);
+          messageId = await appendChatMessage(user.id, "assistant", result.finalText, {
+            trace,
+            model: llm.model,
+          });
         } else {
           console.warn(
             `[chat] not persisting empty assistant turn (would corrupt history). ` +
@@ -97,7 +106,7 @@ export async function POST(req: Request): Promise<Response> {
           `[chat] tool-loop iterations=${result.iterations} tool_calls=${result.toolCalls.length}`,
         );
 
-        send({ type: "done" });
+        send({ type: "done", messageId });
         controller.close();
       } catch (e) {
         send({ type: "error", message: (e as Error).message });

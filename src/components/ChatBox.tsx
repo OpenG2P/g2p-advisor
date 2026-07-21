@@ -3,7 +3,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Download, Paperclip } from "lucide-react";
+import { Download, Paperclip, ThumbsUp, ThumbsDown } from "lucide-react";
 import type { MessageDTO, StreamChunk } from "@/lib/types";
 
 export interface ChatBoxProps {
@@ -26,11 +26,17 @@ export interface ChatBoxProps {
   /** Extra fields merged into every POST body (e.g. { phase: 2 } so the
    *  server-side route can dispatch to the right phase handler). */
   bodyExtras?: Record<string, unknown>;
+  /** When set, show a 👍/👎 feedback control under completed assistant answers.
+   *  Only "chat" is supported server-side today. */
+  feedbackMode?: "chat";
 }
 
 interface DisplayMessage {
   role: "user" | "assistant";
   content: string;
+  /** DB id of the persisted message (from history, or the stream's done event).
+   *  Required to attach feedback to this specific answer. */
+  id?: number;
   /** True while assistant is streaming. */
   streaming?: boolean;
 }
@@ -40,6 +46,91 @@ const TAG_STRIP_RE = /```g2p-advisor:(?:record|phase_complete)[\s\S]*?```/g;
 interface BubbleProps {
   message: DisplayMessage;
   bubbleClass: string;
+  feedbackMode?: "chat";
+}
+
+/**
+ * 👍/👎 + optional note on one assistant answer. A thumbs-down reveals a note
+ * box so the user can say what was missing — that note is the highest-value
+ * gap signal. Posts to /api/feedback, which stores it (with the answer's
+ * retrieval trace) in answer_feedback for the wiki gap pipeline.
+ */
+function FeedbackControl({ messageId, mode }: { messageId: number; mode: "chat" }): JSX.Element {
+  const [rating, setRating] = useState<-1 | 1 | null>(null);
+  const [showNote, setShowNote] = useState(false);
+  const [note, setNote] = useState("");
+  const [noteSent, setNoteSent] = useState(false);
+
+  async function post(body: Record<string, unknown>): Promise<void> {
+    try {
+      await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, mode, ...body }),
+      });
+    } catch {
+      // Feedback is best-effort; a failure shouldn't disrupt the chat.
+    }
+  }
+
+  function rate(value: -1 | 1): void {
+    setRating(value);
+    void post({ rating: value });
+    if (value === -1) setShowNote(true);
+  }
+
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      <div className="flex items-center gap-1 text-brand-black/40">
+        <button
+          type="button"
+          onClick={() => rate(1)}
+          aria-label="Helpful"
+          title="Helpful"
+          className={`rounded p-1 hover:text-brand-orange ${rating === 1 ? "text-brand-orange" : ""}`}
+        >
+          <ThumbsUp size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={() => rate(-1)}
+          aria-label="Not helpful"
+          title="Not helpful — tell us what was missing"
+          className={`rounded p-1 hover:text-brand-orange ${rating === -1 ? "text-brand-orange" : ""}`}
+        >
+          <ThumbsDown size={13} />
+        </button>
+        {rating !== null && !showNote ? (
+          <span className="ml-1 text-xs text-brand-black/40">Thanks for the feedback.</span>
+        ) : null}
+      </div>
+      {showNote ? (
+        noteSent ? (
+          <span className="text-xs text-brand-black/40">Thanks — logged for the docs team.</span>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="What was missing or wrong? (optional)"
+              rows={2}
+              className="w-full rounded border border-brand-grey p-1.5 text-xs text-brand-black focus:border-brand-orange focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (note.trim()) void post({ note: note.trim() });
+                setNoteSent(true);
+              }}
+              className="self-start rounded border border-brand-grey px-2 py-1 text-xs text-brand-black/70 hover:border-brand-orange hover:text-brand-orange"
+            >
+              Send
+            </button>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -65,8 +156,15 @@ function downloadTextAsFile(text: string, filename: string): void {
  * every bubble in the list and re-invokes ReactMarkdown on each — which makes
  * typing feel laggy as message history grows.
  */
-const MessageBubble = memo(function MessageBubble({ message, bubbleClass }: BubbleProps): JSX.Element {
+const MessageBubble = memo(function MessageBubble({ message, bubbleClass, feedbackMode }: BubbleProps): JSX.Element {
   const stripped = message.content.replace(TAG_STRIP_RE, "").trim();
+  // Feedback only on completed, persisted assistant answers with real content.
+  const canFeedback =
+    feedbackMode !== undefined &&
+    message.role === "assistant" &&
+    !message.streaming &&
+    typeof message.id === "number" &&
+    stripped.length > 40;
   // Show download only on completed assistant messages with non-trivial
   // content. User messages download is unhelpful (the user typed it); empty
   // or in-flight streams have nothing to save.
@@ -111,6 +209,7 @@ const MessageBubble = memo(function MessageBubble({ message, bubbleClass }: Bubb
             <Download size={12} />
           </button>
         ) : null}
+        {canFeedback ? <FeedbackControl messageId={message.id as number} mode={feedbackMode as "chat"} /> : null}
       </div>
     </div>
   );
@@ -125,6 +224,7 @@ export function ChatBox({
   kickoffOnEmpty = false,
   uploadEndpoint,
   bodyExtras,
+  feedbackMode,
 }: ChatBoxProps): JSX.Element {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
@@ -171,6 +271,7 @@ export function ChatBox({
       const initial = data.messages.map((m) => ({
         role: (m.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
         content: m.content,
+        id: m.id,
       }));
       setMessages(initial);
       if (kickoffOnEmpty && initial.length === 0) {
@@ -282,7 +383,7 @@ export function ChatBox({
         ];
       });
     };
-    const finishStreaming = (errorText?: string) => {
+    const finishStreaming = (errorText?: string, messageId?: number) => {
       setMessages((m) => {
         const last = m[m.length - 1];
         if (!last?.streaming) return m;
@@ -292,7 +393,7 @@ export function ChatBox({
           : stripped || "_(no response received from the model)_";
         return [
           ...m.slice(0, -1),
-          { ...last, streaming: false, content: final },
+          { ...last, streaming: false, content: final, id: messageId ?? last.id },
         ];
       });
     };
@@ -340,7 +441,7 @@ export function ChatBox({
                 onPhaseComplete?.(chunk.phase);
                 break;
               case "done":
-                finishStreaming();
+                finishStreaming(undefined, chunk.messageId);
                 break;
               case "error":
                 finishStreaming(`Error: ${chunk.message}`);
@@ -374,6 +475,7 @@ export function ChatBox({
           <MessageBubble
             key={i}
             message={m}
+            feedbackMode={feedbackMode}
             bubbleClass={
               m.role === "user"
                 ? accentClasses.bubble

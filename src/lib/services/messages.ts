@@ -61,9 +61,43 @@ export async function appendChatMessage(
   userId: string,
   role: "user" | "assistant" | "system",
   content: string,
-): Promise<void> {
-  await query(
-    `INSERT INTO chat_messages (user_id, role, content) VALUES ($1, $2, $3)`,
-    [userId, role, content],
+  opts: { trace?: unknown[]; model?: string | null } = {},
+): Promise<number> {
+  const rows = await query<{ id: number }>(
+    `INSERT INTO chat_messages (user_id, role, content, retrieval_trace, model)
+     VALUES ($1, $2, $3, $4::jsonb, $5)
+     RETURNING id`,
+    [userId, role, content, JSON.stringify(opts.trace ?? []), opts.model ?? null],
   );
+  return rows[0]?.id ?? 0;
+}
+
+/**
+ * Assemble the fields the feedback endpoint needs for one chat answer: the
+ * answer text + its stored trace/model, and the immediately-preceding user
+ * question. Returns null if the id isn't an assistant message owned by userId.
+ */
+export async function getChatAnswerForFeedback(
+  userId: string,
+  messageId: number,
+): Promise<{ question: string; answer: string; trace: unknown[]; model: string | null } | null> {
+  const ans = await query<{ content: string; retrieval_trace: unknown[]; model: string | null }>(
+    `SELECT content, retrieval_trace, model
+     FROM chat_messages
+     WHERE id = $1 AND user_id = $2 AND role = 'assistant'`,
+    [messageId, userId],
+  );
+  if (ans.length === 0) return null;
+  const q = await query<{ content: string }>(
+    `SELECT content FROM chat_messages
+     WHERE user_id = $1 AND role = 'user' AND id < $2
+     ORDER BY id DESC LIMIT 1`,
+    [userId, messageId],
+  );
+  return {
+    question: q[0]?.content ?? "",
+    answer: ans[0].content,
+    trace: Array.isArray(ans[0].retrieval_trace) ? ans[0].retrieval_trace : [],
+    model: ans[0].model,
+  };
 }
