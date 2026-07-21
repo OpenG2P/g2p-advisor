@@ -1,0 +1,106 @@
+{
+  "persona": "evaluator",
+  "answerer": "deepseek/deepseek-chat",
+  "critic": "sonnet",
+  "generated_at": "2026-07-21T10:31:50.296Z",
+  "pass_rate": 0.625,
+  "gaps": [
+    {
+      "id": "evaluator-eval-overview.what-is-openg2p#2",
+      "title": "The core problem OpenG2P solves: disparate, siloed registries and disbursement systems across ministries/programmes causing duplicate beneficiary data, inclusion/exclusion errors, and inefficient fragmented payment processes — which a shared, interoperable G2P platform consolidates.",
+      "question": "We run several social protection programmes across different ministries. What problem is OpenG2P actually designed to solve for governments in our position?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0,
+          "fetched": true
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed to help governments and humanitarian agencies deliver social benefits efficiently and securely. It addresses several key challenges faced by governments running multiple social protection programs across different ministries:\n\n1. **Modular and Interoperable Architecture**: OpenG2P provides four primary modules that can be used standalone or together:\n   - **Dynamic Registry**: Manages beneficiary data dynamically, ensuring accurate and up-to-date records.\n   - **Program and Beneficiary Management System (PBMS)**: Handles program definitions, eligibility, and disbursement cycles.\n   - **Social Payments Account Registry (SPAR)**: Maps beneficiary identities to financial accounts for seamless payments.\n   - **G2P Disbursement Bridge**: Facilitates digital cash transfers an",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The answer describes OpenG2P's modules and features rather than the actual problem it solves (fragmented, siloed per-ministry beneficiary/payment systems leading to duplication, exclusion errors, and inefficiency), so it never names the specific pain point relevant to running multiple programmes across ministries."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 30,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-overview.modules-capabilities#3",
+      "title": "Verified sourcing from the actual PBMS and SPAR wiki/repo pages confirming the technical details and correct links, rather than mismatched citations.",
+      "question": "I've heard mentions of a social registry, a payments module, and something called SPAR — how do these pieces fit together, and do we have to take all of them or can we pick what we need?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "concept-openg2p-modules",
+          "score": 0,
+          "fetched": true
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed as a modular platform where you can adopt components incrementally. Here's how the core modules you mentioned fit together:\n\n1. **Registry** (Social Registry)\n   - Acts as the authoritative record of beneficiaries and their attributes\n   - Domain-specific variants exist (e.g., Farmer Registry, National Social Registry)\n   - Handles enrollment, verification, and data management\n   - [Registry documentation](https://github.com/OpenG2P/farmer-registry/blob/03eb3cad247750a8f7881beefb88105ebde0c9bd/README.md)\n\n2. **PBMS** (Programme and Benefits Management System)\n   - Manages program definitions, eligibility rules, and disbursement authorization\n   - Built on Odoo with Celery for async processing\n   - Hands off approved payment lists to G2P Bridge\n   - [PBMS architecture](h",
+      "critic": {
+        "verdict": "partial",
+        "reason": "The answer gives a plausible module breakdown and directly claims modularity is supported, but its citations don't match their claims (e.g., the 'PBMS architecture' link points to the consent-manager README, not PBMS) and only one low-score wiki page was actually retrieved, so the specific technical details (Odoo/Celery for PBMS, G2P Connect Account Mapper API for SPAR) appear unsourced/fabricated rather than grounded in retrieved docs."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "concept-openg2p-modules"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-overview.modules-capabilities#4",
+      "title": "Concrete examples of which countries/governments have deployed which OpenG2P modules in production, sourced from actual retrieved wiki content rather than generic architecture descriptions.",
+      "question": "Which parts of OpenG2P are fully built and in use by other governments today, and which are still being developed?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [],
+      "answer_excerpt": "Based on the wiki content, here's an overview of OpenG2P components currently in use and those under development:\n\n### **Fully Built and Deployed Components**\n1. **Registry Platform (Gen2)**\n   - Farmer Registry (`entity-farmer-registry`) — Domain-specific registry for agricultural populations.\n   - National Social Registry (`entity-national-social-registry`) — Prototype for national-scale social registries.\n   - Features: Dynamic UI, consent-aware data sharing, multi-level approval workflows, and cloud-native deployment.\n\n2. **Programme & Beneficiary Management System (PBMS)**\n   - Manages social protection programmes, eligibility rules, and disbursement cycles.\n   - Integrates with Sponsor Banks and supports reconciliation via MT940 format.\n\n3. **G2P Bridge**\n   - Middleware for payment ",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer lists components but doesn't specifically identify which are actually deployed by other governments today versus OpenG2P's own reference implementation, and PAGES RETRIEVED is empty so the citations appear fabricated/unverifiable."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    }
+  ]
+}
