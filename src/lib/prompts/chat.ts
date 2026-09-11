@@ -3,9 +3,13 @@
  *
  * DESIGN NOTES:
  *
- * (1) The wiki/index.md catalog IS inlined now (param `index`). It's ~18K
- *     tokens (~75 KB across ~220 pages with one-line summaries) — not trivial,
- *     but accepted as a deliberate cost for retrieval quality. Following
+ * (1) The wiki/index.md catalog IS inlined now (param `index`), but COMPACTED
+ *     first — see compactIndex() below. The raw file has grown with the wiki
+ *     (553 pages ≈ 174 KB ≈ 43K tokens) and is re-sent on EVERY tool-loop
+ *     iteration, so inlining it raw put a ~43K-token floor under every request
+ *     and was a primary cause of context-limit overflows. Compaction keeps the
+ *     slug + title (the navigational payload) and clips each summary, cutting
+ *     it to roughly a quarter of that. Following
  *     Karpathy's index-first pattern: the model scans the catalog, picks pages
  *     by title/summary, and drills in via wiki_get_page. The size has rate-
  *     limit consequences — combined with the chatSystemPrompt boilerplate,
@@ -35,6 +39,46 @@
 export interface ChatSystemPromptArgs {
   /** Contents of `wiki/index.md` — the auto-generated page catalog with one-line summaries. */
   index: string;
+}
+
+
+/**
+ * Trim the inlined wiki index down to what the model actually needs to navigate.
+ *
+ * index.md entries look like:  `- [[slug]] **Title** — <long summary…>`
+ * The slug and title do the navigational work; the full summary is what makes
+ * the file enormous (avg ~319 chars/entry across 500+ entries). We keep the
+ * slug + title verbatim and clip the summary, and drop the YAML frontmatter,
+ * which carries no value inside a prompt.
+ *
+ * Set CHAT_INDEX_SUMMARY_CHARS=0 to drop summaries entirely (smallest prompt).
+ */
+const INDEX_SUMMARY_CHARS = Number(process.env.CHAT_INDEX_SUMMARY_CHARS ?? 40);
+
+export function compactIndex(index: string): string {
+  let text = index;
+
+  // Drop YAML frontmatter — irrelevant inside a prompt.
+  if (text.startsWith("---")) {
+    const end = text.indexOf("\n---", 3);
+    if (end !== -1) text = text.slice(end + 4);
+  }
+
+  const entryRe = /^(\s*-\s*\[\[[^\]]+\]\]\s*(?:\*\*[^*]*\*\*)?)\s*(?:—|-)\s*([\s\S]*)$/;
+  return text
+    .split("\n")
+    .map((line) => {
+      const m = line.match(entryRe);
+      if (!m) return line; // headings, blank lines, anything unexpected: keep as-is
+      const head = m[1].trimEnd();
+      if (INDEX_SUMMARY_CHARS <= 0) return head;
+      const summary = m[2].replace(/\s+/g, " ").trim();
+      if (summary.length <= INDEX_SUMMARY_CHARS) return `${head} — ${summary}`;
+      return `${head} — ${summary.slice(0, INDEX_SUMMARY_CHARS).trimEnd()}…`;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function chatSystemPrompt(args: ChatSystemPromptArgs): string {
@@ -218,6 +262,6 @@ export function chatSystemPrompt(args: ChatSystemPromptArgs): string {
     `The full catalog of every wiki page, grouped by type, with one-line summaries.`,
     `Scan this BEFORE calling tools — it's the fastest path to the right page.`,
     ``,
-    args.index,
+    compactIndex(args.index),
   ].join("\n");
 }

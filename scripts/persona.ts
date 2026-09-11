@@ -222,6 +222,8 @@ async function main(): Promise<void> {
   const surfaced = `${new Date().toISOString().slice(0, 10)}, persona-elicitation run (${persona})`;
   const gaps: GapRecord[] = [];
   const summary: { id: string; verdict: CriticVerdict; missing: string }[] = [];
+  /** Questions that never produced an answer — untested, not passed and not failed. */
+  const errored: { id: string; reason: string }[] = [];
 
   for (const bq of questions) {
     tracer.reset();
@@ -246,7 +248,12 @@ async function main(): Promise<void> {
       });
       answer = res.finalText || answer;
     } catch (e) {
-      console.error(`${RED}  answer failed: ${(e as Error).message}${RESET}`);
+      // NOT a gap — the question was never actually tested (context overflow,
+      // network reset, ...). Track it so the summary can't overstate coverage
+      // by silently dropping it from the denominator.
+      const reason = (e as Error).message;
+      console.error(`${RED}  answer failed (not tested): ${reason}${RESET}`);
+      errored.push({ id: bq.id, reason: reason.slice(0, 300) });
       continue;
     }
 
@@ -310,12 +317,24 @@ async function main(): Promise<void> {
     (a, s) => ((a[s.verdict] = (a[s.verdict] ?? 0) + 1), a),
     {} as Record<CriticVerdict, number>,
   );
-  const total = summary.length;
+  const graded = summary.length;
   const passed = counts.answered ?? 0;
+  const attempted = questions.length;
+  const passRate = graded > 0 ? (passed / graded) * 100 : 0;
+  const coverage = attempted > 0 ? (graded / attempted) * 100 : 0;
   console.error(
     `${DIM}────────────────────────────────────────────${RESET}\n` +
-      `Persona '${persona}': ${GREEN}${passed} answered${RESET} · ${YELLOW}${counts.partial ?? 0} partial${RESET} · ${RED}${counts.failed ?? 0} failed${RESET}  (pass rate ${((passed / total) * 100).toFixed(0)}%)`,
+      `Persona '${persona}': ${GREEN}${passed} answered${RESET} · ${YELLOW}${counts.partial ?? 0} partial${RESET} · ` +
+      `${RED}${counts.failed ?? 0} failed${RESET} · ${RED}${errored.length} errored${RESET}\n` +
+      `  pass rate ${passRate.toFixed(0)}% of ${graded} graded | coverage ${coverage.toFixed(0)}% (${graded}/${attempted} of the bank)`,
   );
+  if (errored.length > 0) {
+    console.error(
+      `${YELLOW}  ${errored.length} question(s) were NEVER TESTED — the pass rate above excludes them.${RESET}`,
+    );
+    for (const e of errored.slice(0, 5)) console.error(`${DIM}    ${e.id}: ${e.reason.slice(0, 110)}${RESET}`);
+    if (errored.length > 5) console.error(`${DIM}    …and ${errored.length - 5} more (see errored[] in the output JSON)${RESET}`);
+  }
 
   gaps.sort((a, b) => b.priority - a.priority);
   const outPath = process.env.PERSONA_OUT || resolve(__dirname, "..", "data", "persona-gaps", `${persona}.json`);
@@ -323,7 +342,19 @@ async function main(): Promise<void> {
   await writeFile(
     outPath,
     JSON.stringify(
-      { persona, answerer: answerer.model, critic: criticModel, generated_at: new Date().toISOString(), pass_rate: passed / total, gaps },
+      {
+        persona,
+        answerer: answerer.model,
+        critic: criticModel,
+        generated_at: new Date().toISOString(),
+        attempted,
+        graded,
+        errored_count: errored.length,
+        pass_rate: graded > 0 ? passed / graded : 0,
+        coverage: attempted > 0 ? graded / attempted : 0,
+        errored,
+        gaps,
+      },
       null,
       2,
     ),

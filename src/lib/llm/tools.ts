@@ -26,6 +26,17 @@ import type {
 import { getWikiClient, type PageType } from "../wiki/client";
 
 const MAX_ITERATIONS = 20;
+// Cumulative cap on tool-result text carried in the conversation. Every
+// iteration re-sends ALL prior tool results, so unbounded accumulation is what
+// drives requests past the model's context limit (a persona run hit ~457K
+// tokens against DeepSeek's 163K ceiling). When the total exceeds this, the
+// OLDEST tool results are elided — the model keeps what it just fetched and
+// loses only stale context it has already reasoned over.
+const TOOL_RESULT_BUDGET = Number(process.env.TOOL_RESULT_BUDGET ?? 120_000);
+const ELIDED_NOTE = "[earlier tool result elided to stay within the model's context limit — re-fetch if you still need it]";
+/** Most-recent tool results always kept verbatim — the model is reasoning over these right now. */
+const KEEP_RECENT_TOOL_RESULTS = Number(process.env.KEEP_RECENT_TOOL_RESULTS ?? 3);
+
 const PAGE_BODY_TRUNCATE = 30_000;
 const RAW_BODY_TRUNCATE = 30_000;
 const GREP_MAX_HITS = 60;
@@ -374,6 +385,42 @@ export interface RunToolLoopResult {
  * the final text once the model produces a response with no further tool calls
  * (or when maxIterations is reached).
  */
+
+/**
+ * Keep accumulated tool output inside TOOL_RESULT_BUDGET by eliding the oldest
+ * tool messages first. Mutates in place; returns how many were elided.
+ *
+ * We elide rather than delete because the OpenAI wire format requires every
+ * assistant tool_call to keep a matching tool message — dropping one would
+ * desync the conversation and error.
+ */
+function enforceToolResultBudget(messages: ChatCompletionMessageParam[]): number {
+  let total = 0;
+  const toolIdx: number[] = [];
+  messages.forEach((m, i) => {
+    if (m.role === "tool" && typeof m.content === "string") {
+      total += m.content.length;
+      toolIdx.push(i);
+    }
+  });
+  if (total <= TOOL_RESULT_BUDGET) return 0;
+
+  // Never elide what the model just fetched — that would blank the very content
+  // it is about to reason over. Only older results are eligible.
+  const eligible = toolIdx.slice(0, Math.max(0, toolIdx.length - KEEP_RECENT_TOOL_RESULTS));
+
+  let elided = 0;
+  for (const i of eligible) {
+    if (total <= TOOL_RESULT_BUDGET) break;
+    const m = messages[i] as { role: "tool"; content: string };
+    if (m.content === ELIDED_NOTE) continue;
+    total -= m.content.length - ELIDED_NOTE.length;
+    m.content = ELIDED_NOTE;
+    elided++;
+  }
+  return elided;
+}
+
 export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopResult> {
   const messages = [...args.messages];
   const maxIters = args.maxIterations ?? MAX_ITERATIONS;
@@ -497,6 +544,13 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
         tool_call_id: t.id,
         content: result,
       });
+    }
+
+    // Bound what we carry forward, so the NEXT iteration's request can't blow
+    // past the context limit purely from accumulated retrieval.
+    const elided = enforceToolResultBudget(messages);
+    if (elided > 0) {
+      console.warn(`[runToolLoop] tool-result budget exceeded; elided ${elided} older result(s).`);
     }
     // Loop continues — model gets another shot with tool results in context.
   }

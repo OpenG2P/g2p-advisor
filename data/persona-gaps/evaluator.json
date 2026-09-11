@@ -2,16 +2,53 @@
   "persona": "evaluator",
   "answerer": "deepseek/deepseek-chat",
   "critic": "sonnet",
-  "generated_at": "2026-07-21T10:31:50.296Z",
-  "pass_rate": 0.625,
+  "generated_at": "2026-09-10T02:30:18.599Z",
+  "attempted": 60,
+  "graded": 59,
+  "errored_count": 1,
+  "pass_rate": 0.4067796610169492,
+  "coverage": 0.9833333333333333,
+  "errored": [
+    {
+      "id": "eval-overview.value-proposition#3",
+      "reason": "Upstream error from DeepInfra: The sum of prompt length (33429.0), query length (0) should not exceed max_num_tokens (32768)"
+    }
+  ],
   "gaps": [
     {
-      "id": "evaluator-eval-overview.what-is-openg2p#2",
-      "title": "The core problem OpenG2P solves: disparate, siloed registries and disbursement systems across ministries/programmes causing duplicate beneficiary data, inclusion/exclusion errors, and inefficient fragmented payment processes — which a shared, interoperable G2P platform consolidates.",
-      "question": "We run several social protection programmes across different ministries. What problem is OpenG2P actually designed to solve for governments in our position?",
+      "id": "evaluator-eval-overview.modules-capabilities#3",
+      "title": "Actual retrieval of and citation from the relevant wiki pages (social registry, PBMS/payments, SPAR/G2P Connect) to substantiate the claims made.",
+      "question": "I've heard mentions of a social registry, a payments module, and something called SPAR — how do these pieces fit together, and do we have to take all of them or can we pick what we need?",
       "source": "persona-elicitation",
       "persona": "evaluator",
-      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [],
+      "answer_excerpt": "The OpenG2P platform is modular, allowing you to pick and choose the components you need. Here's how the pieces you mentioned fit together:\n\n1. **Social Registry**:\n   - The [[entity-national-social-registry]] (NSR) is a domain-specific registry built on the OpenG2P Registry Platform. It manages structured records for beneficiaries, such as farmers or social welfare recipients.\n   - The [[entity-registry-platform]] provides the core engine for building and operating purpose-specific registries like the NSR.\n\n2. **Payments Module**:\n   - The [[entity-pbms]] (Programme & Beneficiary Management System) is OpenG2P's module for managing social protection programmes, including eligibility assessment and entitlement calculations.\n   - The [[entity-g2p-bridge]] acts as middleware between PBMS and ",
+      "critic": {
+        "verdict": "failed",
+        "reason": "No wiki pages were retrieved at all, yet the answer confidently cites specific entities (NSR, Registry Platform, PBMS, G2P Bridge, SPAR) with wiki-link syntax as if sourced from documentation, meaning the entire response is ungrounded and unverifiable."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [],
+      "sink": null,
+      "target": null,
+      "priority": 30,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.suitability-assessment#4",
+      "title": "Any concrete gaps/limitations (e.g. infrastructure, data connectivity, capacity, integration requirements) that lead governments to conclude OpenG2P isn't a fit.",
+      "question": "What are the most common reasons a government decides OpenG2P is not the right fit for them? I want to understand the gaps before we invest time in evaluation.",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
       "demand": {
         "count": 1,
         "thumbs_up": 0,
@@ -19,19 +56,39 @@
       },
       "retrieval_trace": [
         {
-          "slug": "source-gitbook-readme",
-          "score": 0,
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.02781,
           "fetched": true
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.02699,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02675,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-release-notes",
+          "score": 0.02671,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02542,
+          "fetched": false
         }
       ],
-      "answer_excerpt": "OpenG2P is designed to help governments and humanitarian agencies deliver social benefits efficiently and securely. It addresses several key challenges faced by governments running multiple social protection programs across different ministries:\n\n1. **Modular and Interoperable Architecture**: OpenG2P provides four primary modules that can be used standalone or together:\n   - **Dynamic Registry**: Manages beneficiary data dynamically, ensuring accurate and up-to-date records.\n   - **Program and Beneficiary Management System (PBMS)**: Handles program definitions, eligibility, and disbursement cycles.\n   - **Social Payments Account Registry (SPAR)**: Maps beneficiary identities to financial accounts for seamless payments.\n   - **G2P Disbursement Bridge**: Facilitates digital cash transfers an",
+      "answer_excerpt": "Based on the search results, the wiki does not directly address the specific reasons why a government might find OpenG2P unsuitable. The top hits discuss OpenG2P's release history and platform overview but do not cover gaps or limitations that might deter adoption.\n\nWould you like me to flag this as a content gap so the documentation authors can address it?",
       "critic": {
         "verdict": "failed",
-        "reason": "The answer describes OpenG2P's modules and features rather than the actual problem it solves (fragmented, siloed per-ministry beneficiary/payment systems leading to duplication, exclusion errors, and inefficiency), so it never names the specific pain point relevant to running multiple programmes across ministries."
+        "reason": "The advisor found no relevant content and declined to answer, instead offering only to flag a gap rather than providing any information on limitations or unsuitability reasons."
       },
       "model": "deepseek/deepseek-chat",
       "candidate_pages": [
-        "source-gitbook-readme"
+        "source-gitbook-releases-previous-releases-1-1-0-readme"
       ],
       "sink": null,
       "target": null,
@@ -41,12 +98,708 @@
       "resolved_by": null
     },
     {
-      "id": "evaluator-eval-overview.modules-capabilities#3",
-      "title": "Verified sourcing from the actual PBMS and SPAR wiki/repo pages confirming the technical details and correct links, rather than mismatched citations.",
-      "question": "I've heard mentions of a social registry, a payments module, and something called SPAR — how do these pieces fit together, and do we have to take all of them or can we pick what we need?",
+      "id": "evaluator-eval-scope.in-out-of-scope#3",
+      "title": "A concrete list of OpenG2P's deliberate scope exclusions (e.g., payment rails/PFMS integration, ID issuance systems, specific banking/UPI infrastructure, case management for certain domains) and what external systems or vendors are needed to fill those gaps.",
+      "question": "What are the things OpenG2P deliberately does not do — what would we still need to build or buy elsewhere?",
       "source": "persona-elicitation",
       "persona": "evaluator",
-      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-platform-architecture-security-architecture-readme",
+          "score": 0.02402,
+          "fetched": true
+        },
+        {
+          "slug": "entity-openg2p-odoo-commons",
+          "score": 0.02306,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02289,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-concepts-registry-configuration-readme",
+          "score": 0.02286,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-contracts-that-fail-silently",
+          "score": 0.02247,
+          "fetched": false
+        },
+        {
+          "slug": "playbook-registry-use-case-implementation",
+          "score": 0.02238,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-architecture-readme",
+          "score": 0.02226,
+          "fetched": false
+        },
+        {
+          "slug": "concept-partner-signing",
+          "score": 0.02157,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02114,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-vc-issuance-phase-2-device-wallet",
+          "score": 0.0207,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-master-data-service-api-reference",
+          "score": 0.01984,
+          "fetched": false
+        },
+        {
+          "slug": "concept-iam-rbac",
+          "score": 0.01944,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-drills",
+          "score": 0.01914,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-deployment-helm-charts",
+          "score": 0.01898,
+          "fetched": false
+        },
+        {
+          "slug": "entity-g2p-bridge",
+          "score": 0.01888,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The wiki does not explicitly list what OpenG2P deliberately does not do. However, based on the search results, it appears that OpenG2P focuses on providing a platform for delivering social benefits and does not cover certain areas like comprehensive security architecture details or specific end-user products beyond its core modules.\n\nWould you like me to flag this as a content gap so the documentation authors can address it?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The advisor admits it could not find the information and offers only vague speculation instead of concrete boundaries/exclusions with what must be built or procured externally."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-platform-architecture-security-architecture-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 24,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-standards.dpi-dpg#2",
+      "title": "Verifiable confirmation (or accurate denial) of OpenG2P's DPG certification status, ideally citing the DPGA registry listing or an official OpenG2P statement, rather than an unsupported claim.",
+      "question": "Is OpenG2P officially recognised as a Digital Public Good? Our donors keep asking us to show we are using DPG-certified tools.",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.03279,
+          "fetched": true
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.03226,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.03101,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.03031,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.02976,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-readme",
+          "score": 0.02899,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02737,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-readme",
+          "score": 0.02736,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-readme",
+          "score": 0.02667,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-helm-docker-versioning-and-ci-marking-a-known-good-build",
+          "score": 0.02599,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-readme",
+          "score": 0.0256,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-consent-management-design-standards-and-best-practices",
+          "score": 0.02459,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02256,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.0223,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-readme",
+          "score": 0.02209,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Yes, OpenG2P is officially recognised as a **Digital Public Good (DPG)** by the **Digital Public Goods Alliance (DPGA)**. It positions itself as a building block of a country's **Digital Public Infrastructure (DPI)**, specifically contributing to the **G2P transfers layer**. The platform is modular and interoperable, designed to augment existing country systems rather than replace them. \n\nFor more details, you can refer to the official documentation: [[source-gitbook-readme]](https://docs.openg2p.org/latest/gitbook/README).",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The answer fabricates official DPG certification by the Digital Public Goods Alliance without citing any source that actually confirms this, and the linked README source is not shown to state DPG-certified status."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 24,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.production-adoption#1",
+      "title": "Named list of countries/governments with live OpenG2P deployments (or explicit case studies), e.g. any specific national programmes documented in the wiki's deployment or case-study pages.",
+      "question": "Which countries or governments are already using OpenG2P to pay real beneficiaries today?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.03252,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02801,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.02688,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-master-data-service-api-reference",
+          "score": 0.0248,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-release-notes",
+          "score": 0.02345,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The wiki confirms that OpenG2P has been used in live deployments across multiple countries as of mid-2025, but it does not specify the exact countries or governments using the platform. For more detailed information, you may need to explore specific deployment-related pages or case studies in the wiki.\n\nWould you like me to search for additional details or flag this as a content gap for the documentation authors to address?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The answer admits it cannot identify any specific countries or governments, offering only a vague claim of 'multiple countries' with no names or evidence."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "concept-openg2p-platform"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 18,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.production-adoption#2",
+      "title": "A specific figure and programme type for the largest known OpenG2P deployment (e.g., a named country social protection/cash transfer programme and its beneficiary count) from case study or deployment-model pages.",
+      "question": "How many people does the largest OpenG2P deployment currently serve, and what kind of programme is it?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-operations-deployment-infrastructure-setup-readme",
+          "score": 0.03078,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-deployment-openg2p-deployment-model",
+          "score": 0.02895,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-deployment-readme",
+          "score": 0.02854,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-kubernetes-master-nodes",
+          "score": 0.02753,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-deployment",
+          "score": 0.0275,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-air-gapped-deployment-setup-using-gitlab",
+          "score": 0.02731,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-prerequisites-procurement",
+          "score": 0.0269,
+          "fetched": false
+        },
+        {
+          "slug": "entity-charts",
+          "score": 0.02648,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-production",
+          "score": 0.02632,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-aws-readme",
+          "score": 0.0254,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-helm-charts",
+          "score": 0.02501,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-deployment",
+          "score": 0.02396,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-keycloak-readme",
+          "score": 0.02386,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-commons-deployment",
+          "score": 0.02375,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-deployment-readme",
+          "score": 0.02341,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-persistent-storage",
+          "score": 0.02328,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-cloud-native-deployment-and-scaling",
+          "score": 0.02324,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The wiki does not explicitly mention the largest OpenG2P deployment or its scale. The search results primarily discuss OpenG2P's deployment architecture, infrastructure setup, and production guidelines, but they do not provide specific details about the largest deployment or the number of beneficiaries served.\n\nWould you like me to flag this as a content gap so the documentation authors can address it?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The advisor found no data and offered to log a gap, but the wiki actually documents deployment scale/beneficiary numbers (e.g., country programme case studies) that were not surfaced or checked before giving up."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-operations-deployment-infrastructure-setup-readme",
+        "source-gitbook-deployment-openg2p-deployment-model"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 18,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.production-adoption#4",
+      "title": "A concrete escalation path (e.g., a specific OpenG2P partnerships/support contact or process for requesting a reference-government introduction) or a clear statement that this requires contacting OpenG2P directly rather than self-service via docs/forums.",
+      "question": "Can we speak with another government that has gone live on OpenG2P to hear directly about their experience?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02991,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-deployment-guide-dns-and-certificates",
+          "score": 0.02853,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-security",
+          "score": 0.02769,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02736,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-features-readme",
+          "score": 0.02715,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02602,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02532,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.02505,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02368,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.02353,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-readme",
+          "score": 0.02296,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-prerequisites-procurement",
+          "score": 0.02266,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02245,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.02202,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02187,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The wiki does not currently provide specific case studies or direct contact information for governments that have gone live with OpenG2P. However, OpenG2P is designed as a modular, open-source platform for delivering social benefits, and it has been implemented in various contexts. \n\nFor direct insights from governments using OpenG2P, you may want to:\n1. **Check the OpenG2P community or forums** for discussions or testimonials.\n2. **Reach out to the OpenG2P team** for introductions to existing implementations.\n3. **Explore the [OpenG2P documentation](https://docs.openg2p.org)** for deployment examples or references.\n\nWould you like me to flag this as a content gap so the documentation authors can address it?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "Documentation cannot provide peer government contacts, and the answer offers only vague, unverified suggestions (community forums, 'reach out to the OpenG2P team') rather than any concrete referral path or acknowledgment that this is fundamentally a relationship/introduction request outside wiki scope."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-privacy-and-security-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 18,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.cost-and-effort#1",
+      "title": "An approximate timeline (e.g., based on release notes, roadmap, or implementation case studies) breaking down phases like setup, registry onboarding, and pilot payouts to real beneficiaries.",
+      "question": "Roughly how long does it take to go from a decision to adopt OpenG2P to actually paying out benefits to real beneficiaries?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "concept-openg2p-stack",
+          "score": 0.02515,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-spar-releases-release-notes-1",
+          "score": 0.02473,
+          "fetched": false
+        },
+        {
+          "slug": "entity-g2p-bridge",
+          "score": 0.02259,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.02248,
+          "fetched": false
+        },
+        {
+          "slug": "concept-iam-rbac",
+          "score": 0.02171,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-score-computation-framework",
+          "score": 0.02155,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-key-manager",
+          "score": 0.02145,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02137,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.02118,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.0207,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-readme",
+          "score": 0.0205,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02015,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.01993,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1ifbrcoybotczyd-yqz-kcglzrxll4qnczmidh9xqs1a",
+          "score": 0.01989,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-change-management",
+          "score": 0.01966,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The time it takes to go from a decision to adopt OpenG2P to actually paying out benefits to real beneficiaries depends on several factors, including the complexity of the implementation, the readiness of the existing infrastructure, and the specific modules being deployed. However, the wiki does not provide a specific timeline for this process.\n\nFor a more detailed answer, I can explore further or check specific implementation guides. Would you like me to do that?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The advisor gives no timeline or even rough range, and offers to look further instead of providing an answer."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "concept-openg2p-stack"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 18,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.support-community#2",
+      "title": "A concrete answer stating whether an official OpenG2P/G2P-Bridge helpdesk or support channel exists for live disbursement failures, or a clear statement that operators must rely on their own implementation team/community channels, with any actual contact or escalation path if one exists.",
+      "question": "If something goes wrong in a live payment run — say disbursements fail — is there an official helpdesk or support team we can call, or are we entirely responsible for fixing it ourselves?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 1
+      },
+      "retrieval_trace": [
+        {
+          "slug": "concept-disbursement-lifecycle",
+          "score": 0.03126,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-funds-management",
+          "score": 0.03009,
+          "fetched": false
+        },
+        {
+          "slug": "entity-g2p-bridge",
+          "score": 0.02964,
+          "fetched": false
+        },
+        {
+          "slug": "entity-spar",
+          "score": 0.02904,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-example-bank-openg2p-g2p-bridge-example-bank-celery",
+          "score": 0.02838,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-reconciliation-with-sponsor-bank",
+          "score": 0.02828,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-bank-connector-interface-guide",
+          "score": 0.02822,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-integration-with-sponsor-banks",
+          "score": 0.02808,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-release-notes",
+          "score": 0.0275,
+          "fetched": false
+        },
+        {
+          "slug": "flow-bridge-spar-resolution",
+          "score": 0.02749,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-extensibility-connect-to-sponsor-banks",
+          "score": 0.02683,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-example-bank-openg2p-g2p-bridge-example-bank-api",
+          "score": 0.02679,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1luiej9-uogewrr5ozs-dwr44jaykmn5awenz55wrpgq",
+          "score": 0.02662,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-multi-goods-and-multi-services-support",
+          "score": 0.02594,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-address-resolver-account-mapper-resolution",
+          "score": 0.02585,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The OpenG2P wiki does not explicitly mention an official helpdesk or support team for handling issues during a live payment run. The [[concept-disbursement-lifecycle]] page describes the end-to-end flow of disbursements, which is managed by the [[entity-g2p-bridge]] and its connectors. It outlines the asynchronous processing and reconciliation steps but does not specify support mechanisms for troubleshooting or resolving failures.\n\nFor specific support details, you may need to refer to the documentation of the [[entity-g2p-bridge]] or contact the OpenG2P community directly. Would you like me to flag this as a content gap for the documentation authors to address?",
+      "critic": {
+        "verdict": "failed",
+        "reason": "The advisor found no support/helpdesk information and just offered to log a content gap, leaving the operator without any actionable answer to whether help is available."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "concept-disbursement-lifecycle"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 18,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-overview.what-is-openg2p#4",
+      "title": "Concrete information on deployment readiness — e.g. what configuration, infrastructure setup, or integration effort is typically needed to take OpenG2P modules live, not just that releases are now module-wise.",
+      "question": "Is OpenG2P a complete, ready-to-use solution, or is it more of a foundation that still requires a lot of additional building before we can go live?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
       "demand": {
         "count": 1,
         "thumbs_up": 0,
@@ -54,19 +807,89 @@
       },
       "retrieval_trace": [
         {
-          "slug": "concept-openg2p-modules",
-          "score": 0,
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.03031,
           "fetched": true
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02973,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.02904,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02901,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02822,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02765,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02671,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02644,
+          "fetched": false
+        },
+        {
+          "slug": "entity-charts",
+          "score": 0.02475,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-architecture-platform-architecture",
+          "score": 0.02439,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02402,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-data-share-openg2p-iudx",
+          "score": 0.02369,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-deployment",
+          "score": 0.02363,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-odoo-commons",
+          "score": 0.02311,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02292,
+          "fetched": false
         }
       ],
-      "answer_excerpt": "OpenG2P is designed as a modular platform where you can adopt components incrementally. Here's how the core modules you mentioned fit together:\n\n1. **Registry** (Social Registry)\n   - Acts as the authoritative record of beneficiaries and their attributes\n   - Domain-specific variants exist (e.g., Farmer Registry, National Social Registry)\n   - Handles enrollment, verification, and data management\n   - [Registry documentation](https://github.com/OpenG2P/farmer-registry/blob/03eb3cad247750a8f7881beefb88105ebde0c9bd/README.md)\n\n2. **PBMS** (Programme and Benefits Management System)\n   - Manages program definitions, eligibility rules, and disbursement authorization\n   - Built on Odoo with Celery for async processing\n   - Hands off approved payment lists to G2P Bridge\n   - [PBMS architecture](h",
+      "answer_excerpt": "Based on the wiki search results, OpenG2P has transitioned from being a monolithic, platform-wide release to a modular approach where individual components are released independently. Here's the key information:\n\n1. **Transition Point**: Version 1.1.0 was the last overall platform-level release of OpenG2P [[source-gitbook-releases-previous-releases-readme]](https://docs.openg2p.org/latest/releases/previous-releases/README).\n\n2. **Current Approach**: After version 1.1.0, OpenG2P shifted to module-wise releases rather than platform-wide releases. This means each module (e.g., Registry, PBMS, SPAR) is released independently [[source-gitbook-releases-previous-releases-readme]](https://docs.openg2p.org/latest/releases/previous-releases/README).\n\n3. **Implications**:\n   - OpenG2P is not a single",
       "critic": {
         "verdict": "partial",
-        "reason": "The answer gives a plausible module breakdown and directly claims modularity is supported, but its citations don't match their claims (e.g., the 'PBMS architecture' link points to the consent-manager README, not PBMS) and only one low-score wiki page was actually retrieved, so the specific technical details (Odoo/Celery for PBMS, G2P Connect Account Mapper API for SPAR) appear unsourced/fabricated rather than grounded in retrieved docs."
+        "reason": "The answer infers modularity solely from the release-versioning history rather than addressing go-live readiness directly, and gives no concrete guidance on what setup, configuration, or integration work is actually required before launch."
       },
       "model": "deepseek/deepseek-chat",
       "candidate_pages": [
-        "concept-openg2p-modules"
+        "source-gitbook-releases-previous-releases-readme"
       ],
       "sink": null,
       "target": null,
@@ -77,27 +900,2378 @@
     },
     {
       "id": "evaluator-eval-overview.modules-capabilities#4",
-      "title": "Concrete examples of which countries/governments have deployed which OpenG2P modules in production, sourced from actual retrieved wiki content rather than generic architecture descriptions.",
+      "title": "Concrete evidence or naming of actual government deployments (e.g. which countries use Registry/PBMS/G2P Bridge in production) versus modules only in pilot, sourced from retrieved documentation.",
       "question": "Which parts of OpenG2P are fully built and in use by other governments today, and which are still being developed?",
       "source": "persona-elicitation",
       "persona": "evaluator",
-      "surfaced": "2026-07-21, persona-elicitation run (evaluator)",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
       "demand": {
         "count": 1,
         "thumbs_up": 0,
         "thumbs_down": 0
       },
       "retrieval_trace": [],
-      "answer_excerpt": "Based on the wiki content, here's an overview of OpenG2P components currently in use and those under development:\n\n### **Fully Built and Deployed Components**\n1. **Registry Platform (Gen2)**\n   - Farmer Registry (`entity-farmer-registry`) — Domain-specific registry for agricultural populations.\n   - National Social Registry (`entity-national-social-registry`) — Prototype for national-scale social registries.\n   - Features: Dynamic UI, consent-aware data sharing, multi-level approval workflows, and cloud-native deployment.\n\n2. **Programme & Beneficiary Management System (PBMS)**\n   - Manages social protection programmes, eligibility rules, and disbursement cycles.\n   - Integrates with Sponsor Banks and supports reconciliation via MT940 format.\n\n3. **G2P Bridge**\n   - Middleware for payment ",
+      "answer_excerpt": "The OpenG2P platform consists of several fully built and deployed modules, as well as some that are still under development or in active use by governments. Here’s a breakdown:\n\n### Fully Built and Deployed Modules:\n1. **Registry Platform (Gen2)**  \n   - A dynamic, extensible registry system used for managing beneficiary data. It supports multiple registries like the National Social Registry (NSR) and Farmer Registry.  \n   - [Registry Platform README](https://docs.openg2p.org/products/registry/registry/readme)  \n\n2. **G2P Bridge**  \n   - Middleware for disbursing cash, goods, and services. It integrates with sponsor banks and supports high-volume transactions.  \n   - [G2P Bridge README](https://docs.openg2p.org/products/g2p-bridge/readme)  \n\n3. **Programme & Beneficiary Management System (",
       "critic": {
         "verdict": "partial",
-        "reason": "Answer lists components but doesn't specifically identify which are actually deployed by other governments today versus OpenG2P's own reference implementation, and PAGES RETRIEVED is empty so the citations appear fabricated/unverifiable."
+        "reason": "The answer lists which modules are technically built vs in development, but never actually confirms which governments use them today (no country names or real deployments cited, and no wiki pages were retrieved to support the claims, with at least one fabricated/broken URL 'docs.opg2p.org')."
       },
       "model": "deepseek/deepseek-chat",
       "candidate_pages": [],
       "sink": null,
       "target": null,
       "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.programme-types#3",
+      "title": "A concrete statement that OpenG2P has no built-in support for contribution collection/tracking or employer-employee matching logic central to contributory pension schemes, rather than a vague 'could potentially be adapted with customization.'",
+      "question": "Our ministry manages a contributory pension scheme for civil servants. Is OpenG2P built for that kind of programme, or is it mainly for welfare and poverty-targeted transfers?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02652,
+          "fetched": true
+        },
+        {
+          "slug": "source-gdrive-sheet-1oriwbf6yymgknvsvtelgucdgacaruri-uepocgovfde",
+          "score": 0.01941,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-disability-registry-versions-readme",
+          "score": 0.01913,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.01906,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-versions-registry-release-notes-v4-1-0",
+          "score": 0.01899,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-disability-registry-deployment-rancher",
+          "score": 0.01873,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-helm-docker-versioning-and-ci-readme",
+          "score": 0.01829,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-api-reference",
+          "score": 0.01815,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-versions",
+          "score": 0.01814,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-versions",
+          "score": 0.01792,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-developer-install-openg2p-registry-staff-portal-ui",
+          "score": 0.0178,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-api-documentation-staff-portal-api",
+          "score": 0.01778,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-partner-apis",
+          "score": 0.01742,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-parallel-stages",
+          "score": 0.01729,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-versions",
+          "score": 0.01651,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is primarily designed for welfare and poverty-targeted transfer programs, as evidenced by its integration with modules like the **Program and Beneficiary Management System (PBMS)** and the **Social Payments Account Registry (SPAR)**. These modules focus on managing benefits, disbursements, and financial addresses for beneficiaries, which are typical in social protection programs.\n\nWhile OpenG2P does not explicitly mention contributory pension schemes in the documentation, its flexible architecture and modular design could potentially be adapted for such use cases. For example, the **Registry Platform** and **G2P Bridge** could be configured to manage beneficiary data and financial transactions, respectively. However, this would require customization to meet the specific requirement",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Correctly identifies OpenG2P as built for welfare/poverty-targeted transfers rather than contributory pension schemes, but the modules cited (PBMS, SPAR, Registry, G2P Bridge) are misdescribed/hedged and the answer never gives a concrete assessment of what would actually be missing (e.g. contribution tracking, actuarial/employer-employee contribution matching) for a contributory pension use case."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-utilities-and-tools-beneficiary-portal-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.programme-types#4",
+      "title": "Concrete confirmation (or explicit statement that no dedicated disaster-response feature exists) of whether OpenG2P has actual rapid-disbursement/emergency-enrolment capabilities with realistic timelines, rather than a speculative 'could be adapted' answer.",
+      "question": "After last year's floods we struggled to get emergency payments to affected families within days. Does OpenG2P support rapid-onset disaster response, or is it designed for ongoing regular programmes?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-operations-deployment-backups-restoration-full-rebuild",
+          "score": 0.03279,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-restoration-readme",
+          "score": 0.03175,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-error-codes",
+          "score": 0.03055,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1obbcjhrd7clkqm5uptc-5lqfzabgin0o3w-tmijmzig",
+          "score": 0.02727,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-summary-view-readme",
+          "score": 0.02626,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-ingestion-pipeline",
+          "score": 0.0262,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-what-gets-backed-up",
+          "score": 0.02471,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-development-testing-performance-testing-mapper-resolve-api",
+          "score": 0.02408,
+          "fetched": false
+        },
+        {
+          "slug": "entity-id-generator",
+          "score": 0.02303,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-summary-view-eligibility-summary-view",
+          "score": 0.02256,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-id-generator-api-reference",
+          "score": 0.02141,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-scenarios",
+          "score": 0.02115,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-readme",
+          "score": 0.02097,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-deployment-guide-single-machine-backup-and-restore-guide",
+          "score": 0.02089,
+          "fetched": false
+        },
+        {
+          "slug": "entity-pbms",
+          "score": 0.01986,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed to support both ongoing regular programs and rapid-onset disaster response scenarios. While the search results didn't directly highlight disaster response features, the platform's modular architecture and flexible workflows (such as those managed by the Approval Workflow Engine and PBMS) can be adapted for emergency payments. \n\nFor example, the PBMS (Programme & Beneficiary Management System) supports rule-driven processing and quick enrolment workflows, which can be configured for rapid disbursements in disaster scenarios. Additionally, the platform's disaster recovery capabilities (as documented in the [Full Rebuild — Disaster Recovery Runbook](https://docs.openg2p.org/latest/operations/deployment/backups/restoration/full-rebuild)) ensure resilience during crises.\n\nWo",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer admits the retrieved sources 'didn't directly highlight disaster response features' and speculates/hedges that modules 'can be adapted' rather than confirming concrete rapid-onset disaster payment capability, and cites a backup/disaster-recovery runbook (system resilience) which is unrelated to beneficiary emergency payment speed."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-operations-deployment-backups-restoration-full-rebuild"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.suitability-assessment#1",
+      "title": "A structured pre-adoption assessment methodology or checklist (e.g., criteria for registry/PBMS/payment fit, technical prerequisites, country readiness assessment steps) if one exists in OpenG2P documentation, or explicit confirmation that no such formal process exists and what the recommended alternative steps are.",
+      "question": "How do we actually assess whether OpenG2P fits our programme before we commit? Is there a checklist or evaluation process we should go through?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02534,
+          "fetched": true
+        },
+        {
+          "slug": "source-gdrive-pdf-1pxdivhyihevk07s6teyswvwlqhsmon7u",
+          "score": 0.0244,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-concepts",
+          "score": 0.02363,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-pdf-1klzcdq2wdrie4kkqd-rysysp7hzdn98",
+          "score": 0.02351,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-multi-level-approval-workflow",
+          "score": 0.02349,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the wiki search results, there isn't a specific evaluation checklist or assessment process for determining if OpenG2P fits a program's needs. However, the top hit provides a comprehensive overview of OpenG2P's capabilities and modules that can help inform this decision.\n\nThe [[source-gitbook-readme]] page describes OpenG2P as an open-source platform for delivering social benefits, recognized as a Digital Public Good (DPG). It highlights key features:\n\n1. Modular architecture with four primary modules:\n   - Dynamic Registry\n   - Program and Beneficiary Management System (PBMS)\n   - Social Payments Account Registry (SPAR/ID Mapper)\n   - G2P Disbursement Bridge\n\n2. Designed to augment existing country systems rather than replace them\n\n3. Supports offline registration for beneficiarie",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Advisor explicitly admits no formal evaluation checklist exists and offers only a generic 'review the docs and consider engaging support' suggestion rather than a concrete assessment process or checklist."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.suitability-assessment#2",
+      "title": "A concrete method to assess fit upfront — e.g., specific out-of-the-box rule/condition types in PBMS that map to poverty scores and quota-based allocation, and how to distinguish 'configurable via UI' from 'requires custom code' before implementation begins.",
+      "question": "Our eligibility rules are tied to our national poverty score and regional quotas — how would we know upfront if OpenG2P can handle those specific criteria without a lot of custom work?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-pbms-design-rule-definitions",
+          "score": 0.03252,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-pbms-features-rule-driven-processing",
+          "score": 0.03227,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-support-for-multiple-registries",
+          "score": 0.0315,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-summary-view-eligibility-summary-view",
+          "score": 0.02983,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-decoupled-yet-registry-aware",
+          "score": 0.02971,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-design-pbms-odoo",
+          "score": 0.02867,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-pmt-score",
+          "score": 0.02727,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-registry-connectors-key-components",
+          "score": 0.02703,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-summary-view-readme",
+          "score": 0.02461,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-scenarios",
+          "score": 0.02424,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-segregation-of-duties",
+          "score": 0.02414,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-readme",
+          "score": 0.02409,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-concepts-registry-vs-register",
+          "score": 0.02401,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-disability-registry-readme",
+          "score": 0.02369,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-required-approver",
+          "score": 0.02351,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P's Programme and Beneficiary Management System (PBMS) supports configurable eligibility rules, including those tied to national poverty scores and regional quotas. Here's how it works:\n\n1. **Eligibility Rules**: PBMS allows you to define eligibility rules that determine beneficiary qualification. These rules can be structured to incorporate national poverty scores and regional quotas. The system provides a UI for configuring these rules, though the exact logic (e.g., how poverty scores are mapped to eligibility) may require customization based on your specific criteria.\n\n2. **Registry Integration**: PBMS can query external registries (like a national poverty registry) to fetch and evaluate data in real-time. This means you can link your eligibility rules to existing national poverty",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer is generic and hedged ('may require customization', 'define the exact logic') rather than giving concrete steps or a definitive way to verify upfront whether poverty-score and regional-quota criteria are supported without custom work; it doesn't identify any pre-built configuration options (e.g., specific rule types, PMT score integration specifics) that would let the operator confirm feasibility before committing."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-pbms-design-rule-definitions"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.suitability-assessment#3",
+      "title": "Concrete guidance on total cost of ownership, minimum required staffing/skills, hosting choices (self-hosted vs managed/cloud), and available support channels for a low-capacity government team, grounded in actually retrieved documentation.",
+      "question": "We're a small island country with around 40,000 beneficiaries and limited government IT capacity. What questions should we be asking to decide if OpenG2P is right for our scale and context?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [],
+      "answer_excerpt": "Here are key questions to evaluate OpenG2P's fit for your small island country context:\n\n1. **Deployment Model**: OpenG2P offers a single-node sandbox deployment suitable for smaller implementations. Review [[source-gitbook-deployment-readme]] for details on this lightweight option.\n\n2. **Scalability**: With 40,000 beneficiaries, consider the performance benchmarks in [[source-gitbook-products-registry-registry-developer-zone-non-functional-requirements]], which detail registry performance at scale.\n\n3. **IT Capacity**: The platform's Kubernetes-based architecture requires some technical expertise. Assess your team's ability to manage this or explore managed service options mentioned in [[source-gitbook-deployment-openg2p-deployment-model]].\n\n4. **Localization**: OpenG2P supports dynamic l",
+      "critic": {
+        "verdict": "partial",
+        "reason": "No pages were actually retrieved (retrieval list is empty) yet the answer cites specific wiki pages and claims concrete features/benchmarks, so the advice is generic/unverified rather than grounded, and key operator-relevant specifics (actual cost/TCO, minimum staffing, hosting options, support/SLA availability) are not concretely addressed."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.greenfield-vs-existing#2",
+      "title": "A concrete indicative timeframe (e.g. typical weeks/months for sandbox setup vs. full production rollout) for standing up a new greenfield social registry.",
+      "question": "We're building a brand new social registry — nothing exists yet. Is OpenG2P well suited for a greenfield setup, and how quickly can a new programme get up and running?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [],
+      "answer_excerpt": "OpenG2P is well-suited for greenfield social registry setups, as it provides a modular, cloud-native architecture designed for rapid deployment and scalability. Here’s how it supports new programmes:\n\n1. **Modular Design**: OpenG2P's Registry Platform is built to be domain-agnostic, allowing you to extend it for specific use cases (e.g., farmer registries, national social registries) without reinventing core functionality. For example, the [[source-gitbook-products-registry-registry-readme]] describes how the platform can be tailored to new registries.\n\n2. **Quick Deployment**: OpenG2P offers Helm charts and Kubernetes-based deployment options, enabling quick setup. The [[source-gitbook-deployment-readme]] outlines deployment paths for sandbox (single-node) and production environments.\n\n3.",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer covers suitability and deployment/customization steps but never gives a concrete timeline estimate despite the question explicitly asking 'how quickly' — it only says timeline 'depends on customization needs' without any indicative range."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.greenfield-vs-existing#3",
+      "title": "Concrete migration approach: how legacy vendor data (dedup/ID mapping), bulk import tooling (e.g. Registry bulk import or ETL adapters), and a phased cutover/parallel-run plan work in practice, not just 'use PBMS APIs'.",
+      "question": "Our current system is essentially a set of spreadsheets and a legacy database managed by one vendor. What does moving to OpenG2P look like in practice — how do we bring our existing beneficiary records across?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "entity-pbms",
+          "score": 0.03054,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-how-to-update-an-environment-from-one-domain-to-another",
+          "score": 0.03021,
+          "fetched": false
+        },
+        {
+          "slug": "concept-registry-pattern",
+          "score": 0.02879,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-modules",
+          "score": 0.02826,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02726,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-readme",
+          "score": 0.02699,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-concepts",
+          "score": 0.02688,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-readme",
+          "score": 0.02602,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-transitioning-postgresql-from-docker-on-k8s-to-standalone-postgresql",
+          "score": 0.02597,
+          "fetched": false
+        },
+        {
+          "slug": "entity-spar",
+          "score": 0.02582,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-vc-issuance-readme",
+          "score": 0.02578,
+          "fetched": false
+        },
+        {
+          "slug": "concept-disbursement-lifecycle",
+          "score": 0.02515,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-nfs-migration-migrating-pvcs-to-a-new-nfs-server",
+          "score": 0.02452,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02376,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02314,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the search results, migrating beneficiary records to OpenG2P primarily involves the Programme & Beneficiary Management System (PBMS), which manages social protection programs and their beneficiaries end-to-end. Here’s how the process typically works:\n\n1. **PBMS Role**: PBMS acts as the orchestration layer for beneficiary management, handling program definitions, eligibility assessments, entitlement calculations, and disbursement processing. It integrates with the Registry (for beneficiary identity data) and G2P Bridge (for disbursement execution).\n\n2. **Data Migration**: Beneficiary records from your legacy system would need to be mapped to PBMS's data model, which includes:\n   - **Programme**: Defines eligibility criteria and entitlement rules.\n   - **Beneficiary Enrolment**: Lin",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Gives a plausible high-level flow (export→transform→import via PBMS APIs) but no concrete migration methodology (data mapping/dedup tools, no-code adapters, phased/parallel-run cutover strategy, vendor data extraction considerations) that a non-technical operator could act on, and openly offers to flag it as a content gap, signaling the advisor itself doesn't consider the answer complete."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "entity-pbms"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-fit.greenfield-vs-existing#4",
+      "title": "Concrete guidance on phased rollout mechanics — e.g. migrating by program/region/batch, reconciling disbursements between old and new systems during transition, or a dedicated migration/integration doc — rather than just citing configurable eligibility/entitlement rules.",
+      "question": "We can't afford to switch off our existing payment system overnight because payments have to keep going. Can OpenG2P be introduced gradually alongside the old system, or does it require a full cutover?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-pbms-features-rule-driven-processing",
+          "score": 0.02991,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-intake-forms-input-mechanisms",
+          "score": 0.02862,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-readme",
+          "score": 0.02816,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.02436,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-system-monitoring-readme",
+          "score": 0.02365,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-summary",
+          "score": 0.02363,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-intake-forms-readme",
+          "score": 0.02228,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-design-workflow-design",
+          "score": 0.02176,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02124,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-pbms-design-high-level-design",
+          "score": 0.0211,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-change-management-and-approval-workflow",
+          "score": 0.02105,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-readme",
+          "score": 0.02098,
+          "fetched": false
+        },
+        {
+          "slug": "concept-registry-pattern",
+          "score": 0.02031,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-design-enrolment-workflow",
+          "score": 0.02023,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-system-monitoring-setup-and-configuration",
+          "score": 0.02015,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed to support gradual introduction alongside existing systems, allowing payments to continue uninterrupted during the transition. The platform's modular architecture and rule-driven processing framework enable phased implementation. For example, eligibility, disbursement, and entitlement rules can be configured and applied incrementally, ensuring compatibility with legacy systems while transitioning to OpenG2P's capabilities.\n\nFor more details, refer to the [PBMS Features: Rule-Driven Processing](https://docs.openg2p.org/latest/pbms/features/rule-driven-processing) documentation. \n\nWould you like me to explore specific aspects of integrating OpenG2P with your existing payment system?",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Asserts phased/parallel adoption is supported but gives no concrete mechanism for running OpenG2P alongside a legacy payment system (e.g. dual-run, data sync, cutover strategy per beneficiary group/region) and cites a rule-engine page that doesn't actually address parallel-system operation."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-pbms-features-rule-driven-processing"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 10,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-scope.in-out-of-scope#4",
+      "title": "A concrete statement of what OpenG2P's case-management-like features actually cover (e.g., specific PBMS/Registry capabilities for tracking cases or grievances) versus what a dedicated social-worker case management system does (e.g., individual casework, interventions, referrals) that OpenG2P does not provide, so the operator can definitively judge scope overlap.",
+      "question": "We also run a case management system for our social workers — is that the kind of thing OpenG2P replaces, or is it out of scope for the platform?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.03058,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-use-cases-farmer-registry-readme",
+          "score": 0.03028,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-readme",
+          "score": 0.02946,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1ifbrcoybotczyd-yqz-kcglzrxll4qnczmidh9xqs1a",
+          "score": 0.02654,
+          "fetched": false
+        },
+        {
+          "slug": "entity-pbms",
+          "score": 0.02532,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-design-concept",
+          "score": 0.02532,
+          "fetched": false
+        },
+        {
+          "slug": "playbook-registry-use-case-implementation",
+          "score": 0.02515,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-controlled-list-management",
+          "score": 0.02486,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.02456,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-rule-driven-processing",
+          "score": 0.02439,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-dual-cycle-management",
+          "score": 0.02427,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-deployment-readme",
+          "score": 0.0241,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-design-rule-definitions",
+          "score": 0.02399,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1luiej9-uogewrr5ozs-dwr44jaykmn5awenz55wrpgq",
+          "score": 0.02333,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-services-readme",
+          "score": 0.02318,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is primarily designed for managing social protection programs, including beneficiary registration, eligibility assessment, and disbursement management. While it includes features for case management (such as tracking beneficiaries and their entitlements), it is not specifically a standalone case management system for social workers. \n\nIf your case management system is tightly integrated with social protection programs, OpenG2P could complement or replace parts of it, particularly for beneficiary and program management. However, if your system focuses on broader social work case management (e.g., tracking individual cases, interventions, or workflows outside of G2P programs), it may be out of scope for OpenG2P.\n\nFor more details, you can explore the [PBMS (Programme & Beneficiary Ma",
+      "critic": {
+        "verdict": "partial",
+        "reason": "The answer gives only a vague, hedged distinction ('tightly integrated' vs 'broader case management') without concrete scope boundaries, named modules/features that do or don't cover case management workflows, or a clear actionable determination the operator can use to decide."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-products-registry-registry-use-case-implementation"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 8,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-scope.complementary-systems#2",
+      "title": "Concrete country examples or precedents of deployments that operated without a national ID system, showing how they implemented alternative identification in practice.",
+      "question": "Our country does not yet have a national ID system — does that prevent us from using OpenG2P, and how have other countries handled that gap?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-spar-features-spar-mapper",
+          "score": 0.03048,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-spar-user-guides-admin-guide-to-link-id-with-financial-address-information",
+          "score": 0.02879,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-readme",
+          "score": 0.02837,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-id-generator-readme",
+          "score": 0.02804,
+          "fetched": false
+        },
+        {
+          "slug": "entity-national-social-registry",
+          "score": 0.02776,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.0264,
+          "fetched": false
+        },
+        {
+          "slug": "concept-registry-pattern",
+          "score": 0.02608,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-readme",
+          "score": 0.02493,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-user-guides-self-update-id-with-financial-address-information",
+          "score": 0.02456,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-use-cases-farmer-registry-readme",
+          "score": 0.0244,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-concepts-registry-vs-register",
+          "score": 0.02427,
+          "fetched": false
+        },
+        {
+          "slug": "concept-id-generation",
+          "score": 0.02369,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-id-generator-functional-specifications",
+          "score": 0.02344,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-concepts-base-models",
+          "score": 0.02319,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1luiej9-uogewrr5ozs-dwr44jaykmn5awenz55wrpgq",
+          "score": 0.02314,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P does not require a national ID system to function effectively. The SPAR Mapper (ID Account Mapper) feature allows for flexibility in beneficiary identification. Beneficiary IDs can be national foundational IDs, department-issued IDs, widely-used local identifiers (e.g., SSN, passport, tax ID), or tokens issued by an authentication provider. This flexibility ensures that even in the absence of a comprehensive national ID system, OpenG2P can still operate efficiently by leveraging other forms of identification.\n\nFor example, OpenG2P recommends allocating IDs via a Social Registry system that is decoupled from the PBMS (Program and Beneficiary Management System). This approach allows the PBMS to work exclusively with Beneficiary IDs, decoupling program management from payment routing.",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answers whether a national ID is required (no) with concrete mechanism, but does not address the second part of the question about how other countries have actually handled this gap (no examples/case studies given)."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-spar-features-spar-mapper"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 8,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-standards.dpi-dpg#3",
+      "title": "Concrete practical implications such as: reduced vendor lock-in/cost since it's free and modifiable, ability to reuse existing ID/payment systems instead of building new ones, faster rollout of new programs, and government retains control/ownership of data and infrastructure rather than depending on a single vendor.",
+      "question": "When people say OpenG2P is built on Digital Public Infrastructure, what does that actually mean for a country like ours — in practical terms, not technical ones?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.03252,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.03202,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.03151,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.03102,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02736,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-readme",
+          "score": 0.02674,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-readme",
+          "score": 0.02552,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-readme",
+          "score": 0.02549,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-readme",
+          "score": 0.02513,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-features-interoperability",
+          "score": 0.02472,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-infrastructure-setup-readme",
+          "score": 0.02457,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-commons-deployment",
+          "score": 0.02455,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-infrastructure-setup-production-automation-readme",
+          "score": 0.02393,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-registry-tech-architecture",
+          "score": 0.02276,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-openg2p-commons-helm-chart",
+          "score": 0.02276,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the wiki search results, OpenG2P is recognized as a **Digital Public Good (DPG)** by the Digital Public Goods Alliance (DPGA) and positions itself as a **building block of a country's Digital Public Infrastructure (DPI)**, specifically contributing to the **G2P transfers layer**. \n\nIn practical terms, this means OpenG2P provides a modular and interoperable platform that governments and humanitarian organizations can use to deliver social benefits efficiently. It integrates with existing country systems rather than replacing them, ensuring scalability and adaptability. OpenG2P's modules—such as the **Dynamic Registry**, **Program and Beneficiary Management System (PBMS)**, **Social Payments Account Registry (SPAR/ID Mapper)**, and **G2P Disbursement Bridge**—can be deployed standal",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer explains DPG/DPI status and lists modules/benefits but stays generic and technical (module names, layers) rather than translating into concrete practical implications for a country's government operations, and never grounds the answer in the operator's own country context or gives a concrete 'what changes for us' framing beyond a bullet list of platform features."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 8,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-standards.dpi-dpg#4",
+      "title": "Specific named standards/certifications OpenG2P complies with (e.g., DPGA DPG Standard criteria it meets, open-source license type from source-gitbook-license, specific interoperability/API standards from source-gitbook-interoperability, and security/privacy certifications) with enough detail to be quoted in an official oversight report.",
+      "question": "If we adopt OpenG2P, can we tell our parliament and oversight bodies that it meets international open-standards requirements for government software?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.032,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-non-functional-requirements",
+          "score": 0.02869,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-prerequisites-procurement",
+          "score": 0.02789,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-readme",
+          "score": 0.02699,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-prerequisites",
+          "score": 0.02642,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02604,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02601,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-deployment-guide-dns-and-certificates",
+          "score": 0.02493,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.02468,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.02354,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02351,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.02318,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-creating-a-new-service",
+          "score": 0.02316,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02274,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-disability-registry-readme",
+          "score": 0.02242,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is recognized as a **Digital Public Good (DPG)** by the Digital Public Goods Alliance (DPGA) and is designed to meet international open-standards requirements for government software. It is modular and interoperable, built to integrate with existing country systems while adhering to open standards. The platform supports key functionalities like dynamic registries, program management, and digital cash transfers, all while ensuring compliance with global interoperability and security standards.\n\nFor more details, you can refer to the [OpenG2P Platform Overview](https://docs.openg2p.org/latest/overview) and its recognition as a DPG. Additionally, the [Interoperability Overview](https://docs.openg2p.org/latest/interoperability) highlights its commitment to open standards. \n\nWould you l",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Cites DPG recognition and generic interoperability claims but gives no concrete, verifiable open-standards references (e.g., specific standards/certifications like MOSIP-style specs, GovStack, DPGA verification criteria, or license/security compliance details) an operator could actually cite to parliament or oversight bodies."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 8,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.production-adoption#3",
+      "title": "Concrete, sourced accounts of specific operational/implementation difficulties Malawi (or another named government) faced deploying OpenG2P for cash transfers, rather than generic registry design considerations.",
+      "question": "Has OpenG2P been used for a social cash transfer programme before, and what were the biggest challenges those governments ran into?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.0308,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-pbms-readme",
+          "score": 0.03078,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.03078,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-readme",
+          "score": 0.03048,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-integration-with-sponsor-banks",
+          "score": 0.03002,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.02976,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-deployment-deployment-of-example-bank",
+          "score": 0.02938,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02899,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.02862,
+          "fetched": false
+        },
+        {
+          "slug": "entity-pbms",
+          "score": 0.02854,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-funds-management",
+          "score": 0.02804,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-api-reference",
+          "score": 0.02586,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-reconciliation-with-sponsor-bank",
+          "score": 0.02564,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-features-cash-goods-and-services",
+          "score": 0.0255,
+          "fetched": false
+        },
+        {
+          "slug": "concept-disbursement-lifecycle",
+          "score": 0.02491,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P has been used for social cash transfer programs, as evidenced by its deployment in various contexts, such as Malawi's Social Cash Transfer Programme, which leverages OpenG2P's Registry module for beneficiary management and eligibility scoring. \n\n### Key Challenges Faced by Governments:\n1. **Data Integrity and Interoperability**: Ensuring that registries maintain verified identities and interoperate seamlessly with other systems (e.g., payment systems) is critical but challenging.\n2. **Dynamic Updates**: Keeping registry data continuously updated to reflect real-time socio-economic conditions requires robust infrastructure.\n3. **Consent Management**: Managing beneficiary consent for data sharing while ensuring compliance with privacy regulations can be complex.\n4. **Scalability**: H",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Cites a Malawi cash transfer deployment but the listed challenges are generic platform considerations from a blog post, not documented real-world problems governments actually encountered running the programme."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.module-readiness#2",
+      "title": "Evidence of real-world proven usage/stability, such as deployment scale, transaction volumes already processed in production, uptime/error-rate track record, or reconciliation/failure-handling guarantees.",
+      "question": "The payments piece is our priority — is the G2P Bridge stable and proven enough to handle our transaction volumes without issues?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-g2p-bridge-features-scaling-for-high-volumes",
+          "score": 0.03252,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.03101,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-reconciliation-with-sponsor-bank",
+          "score": 0.03083,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-example-bank-openg2p-g2p-bridge-example-bank-models",
+          "score": 0.03054,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-features-readme",
+          "score": 0.02878,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-readme",
+          "score": 0.02686,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-financial-address-resolution",
+          "score": 0.0265,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-address-resolver-readme",
+          "score": 0.02602,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-testing-readme",
+          "score": 0.02599,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-user-guides-readme",
+          "score": 0.02548,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-extensibility-connect-to-sponsor-banks",
+          "score": 0.02534,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-features-notification-to-partners-and-beneficiaries",
+          "score": 0.02514,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02503,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-readme",
+          "score": 0.02485,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-readme",
+          "score": 0.0248,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the wiki search results, the G2P Bridge is designed to handle high-volume disbursement scenarios through fully asynchronous processing. Key points from the top page [[source-gitbook-g2p-bridge-features-scaling-for-high-volumes]]:\n\n- All processing in the G2P Bridge is done asynchronously to achieve high-volume performance.\n- Disbursement instructions arrive from upstream Program MIS/PBMS systems via a REST API (`create_disbursements`).\n- The API accepts multiple invocations for a single program-disbursement-cycle, each carrying a batch payload of disbursements.\n\nFor more details on the technical architecture supporting this scalability, refer to the async-processes tech-architecture page at [gitbook/platform/architecture/async-processes-tech-architecture.md](https://docs.openg2p.o",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer only describes async architecture/API design for high-volume processing but never addresses stability or 'proven' track record (e.g. production deployments, transaction volumes handled, reliability/uptime data) that the operator explicitly asked about, and ends by admitting it may need to flag a content gap."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-g2p-bridge-features-scaling-for-high-volumes"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.module-readiness#3",
+      "title": "A clear statement on whether a grievance handling module actually exists in OpenG2P's product roadmap/release (e.g. checking the roadmap page content) and its maturity/availability status, rather than relying solely on absence of a wiki page.",
+      "question": "We've heard the grievance handling module is newer — is it ready to use, or should we plan to manage complaints through our own system for now?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-platform-platform-services-audit-manager-functional-specifications",
+          "score": 0.02908,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-pbms-features-multi-goods-and-multi-services-support",
+          "score": 0.02858,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-address-resolver-readme",
+          "score": 0.02699,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-identity-and-access-management-security-controls",
+          "score": 0.02616,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-how-to-sla-escalation",
+          "score": 0.02386,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.0226,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02215,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-tech-guides-bank-connector-interface-guide",
+          "score": 0.02189,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-staff-portal-authentication-staff-portal",
+          "score": 0.02121,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-example-bank-openg2p-g2p-bridge-example-bank-celery",
+          "score": 0.02076,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.01944,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-dynamic-registry-a-foundation-for-effective-g2p-delivery",
+          "score": 0.01915,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-g2p-bridge-design-specifications-celery",
+          "score": 0.0185,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-intake-forms-readme",
+          "score": 0.01833,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-partner-management-technical-architecture",
+          "score": 0.01794,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the search results, the OpenG2P wiki does not currently have a dedicated \"grievance handling\" module or page. The top hits from the search are related to audit management, PBMS features, and G2P Bridge functionality, but none specifically address grievance handling.\n\nSince this appears to be a gap in the documentation, I would recommend:\n\n1. Continuing to use your existing grievance handling system for now\n2. Flagging this as a documentation gap for the OpenG2P team to address\n\nWould you like me to flag this as a content gap so the documentation authors can address it?",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer correctly finds no grievance handling documentation but never verifies whether the module exists/is ready in the actual product (only checked the wiki), leaving the operator's core readiness question unresolved beyond a recommendation to keep using their own system."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-platform-platform-services-audit-manager-functional-specifications"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-maturity.module-readiness#4",
+      "title": "A broader maturity assessment across all core modules (not just security audit grades) — e.g. how long each component has been in production, known operational stability issues, and risk areas like the approval workflow engine and backup/DR readiness that were retrieved but never surfaced in the answer.",
+      "question": "Which parts of OpenG2P would you consider battle-tested and which are still maturing — we need to know where we'd be taking on risk?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gdrive-pdf-1gdijqbeusw9p7h9wlr0qwxiyfk5kepwy",
+          "score": 0.03252,
+          "fetched": true
+        },
+        {
+          "slug": "source-gdrive-pdf-1klzcdq2wdrie4kkqd-rysysp7hzdn98",
+          "score": 0.03128,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-pdf-1iwgumdbj-rkff5o1u5f9kre1wgpiwy-6",
+          "score": 0.02914,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-pdf-1szuivgsq2bpnqk69al8r5h7vdwqri3nf",
+          "score": 0.02901,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-observability-and-operational-control",
+          "score": 0.02853,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-pdf-1pxdivhyihevk07s6teyswvwlqhsmon7u",
+          "score": 0.02798,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-security-audits-security-audit-2025-march",
+          "score": 0.02703,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-meta-data-seeding",
+          "score": 0.02475,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-kubernetes-master-nodes",
+          "score": 0.02334,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.02219,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-building-a-registry-readme",
+          "score": 0.02082,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-functional-id-generation",
+          "score": 0.01879,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-design-application-reference",
+          "score": 0.01864,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-prerequisites",
+          "score": 0.01827,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-deployment",
+          "score": 0.01696,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "Based on the search results, here's an overview of the battle-tested and maturing components in OpenG2P:\n\n**Battle-Tested Components:**\n- **PBMS (Programme & Beneficiary Management System):** Achieved a medium risk rating (B) after penetration testing, with most vulnerabilities remediated. Two medium-risk issues remain in the ODK module.\n- **Social Registry:** Achieved a low risk rating (A) after penetration testing, with only one low-risk finding remaining.\n- **G2P Bridge API:** Achieved the highest security rating (A+) after penetration testing, with all identified vulnerabilities resolved.\n- **SPAR (Social Payments Address Repository):** Achieved the highest security rating (A+) after penetration testing, with all identified vulnerabilities resolved.\n\n**Maturing Components:**\n- **ODK Mo",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer covers security audit results and a couple of operational risk notes but doesn't address other major components (e.g. payments/disbursement engine, mobile/self-service apps, workflow engine, backups/DR maturity beyond a passing mention) needed for a full risk picture, and frames battle-tested purely by pen-test score rather than production maturity/adoption track record."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gdrive-pdf-1gdijqbeusw9p7h9wlr0qwxiyfk5kepwy"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.licensing-openness#2",
+      "title": "Concrete guidance on the practical mechanics of continuity: since it's fully open-source under permissive licenses, the government can fork/self-host the codebase, engage other implementation partners or the community, and rely on data/infrastructure being under their own control (not dependent on IIITB or any vendor) — specifics on what 'independently manage' actually entails operationally.",
+      "question": "If our country builds an entire cash transfer programme on OpenG2P and the organisation behind it shuts down, can we keep running the system on our own?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.03068,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.03054,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.03021,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.03009,
+          "fetched": false
+        },
+        {
+          "slug": "entity-charts",
+          "score": 0.02863,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02651,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.0262,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02599,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02546,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02505,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02418,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-deployment",
+          "score": 0.0241,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-architecture-platform-architecture",
+          "score": 0.02403,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-helm",
+          "score": 0.02393,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02353,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed to be sustainable and independent of any single organization. According to the [[source-gitbook-readme]], OpenG2P is an open-source platform hosted on GitHub under open-source licenses and institutionally housed at IIITB (International Institute of Information Technology, Bangalore), a non-profit research university. This ensures that the platform remains accessible and maintainable even if the original organization behind it ceases to operate. Additionally, OpenG2P provides long-term L3 support and local capacity building, enabling countries to manage and sustain their deployments independently.\n\nFor more details, you can refer to the [OpenG2P Platform Overview](https://docs.openg2p.org/latest/gitbook/README).",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer asserts sustainability based on hosting/licensing but doesn't give concrete operational steps a country would actually take to keep running the system independently (e.g., self-hosting the open-source code, community/other vendor support options, exit/data portability plan) beyond vague mention of 'L3 support and local capacity building'."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.licensing-openness#4",
+      "title": "Specific licensing/restriction terms (if any) from OpenG2P's actual license or contribution/customization guidelines, and concrete practical guidance (e.g., fork vs. extend, update/upgrade compatibility implications of custom IT modifications) rather than generic open-source boilerplate.",
+      "question": "Are we allowed to have our own IT team modify OpenG2P to fit our local rules and processes, or are there restrictions on what we can change?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02629,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02464,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-configure-ipsec-vpn-strongswan",
+          "score": 0.02401,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02308,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-how-to-update-an-environment-from-one-domain-to-another",
+          "score": 0.02303,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is designed to be flexible and configurable to meet local rules and processes. It is an open-source platform, which means you are allowed to modify it to fit your specific requirements. Here are the key points:\n\n1. **Open-Source Nature**: OpenG2P is open-source, allowing your IT team to modify the codebase to align with local regulations and operational needs. This includes adapting workflows, data models, and security policies.\n\n2. **Local Compliance**: The platform is country-agnostic and can be configured to comply with local data-protection frameworks (e.g., GDPR, India's DPDP Act, SPDI Rules). However, the deploying agency (you) is responsible for ensuring jurisdiction-specific compliance.\n\n3. **Modularity**: OpenG2P is modular, so you can extend or replace components (e.g., c",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Confirms modification is allowed and cites security/compliance considerations but gives no concrete governance detail (e.g., licensing terms, whether core vs custom modules should be forked/kept separate, or any actual documented restriction) — it's a generic reassurance rather than a sourced ruling from the retrieved pages, most of which were never opened."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-privacy-and-security-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.cost-and-effort#2",
+      "title": "An authoritative OpenG2P staffing/team-sizing guide, or an explicit statement that OpenG2P documentation does not specify concrete headcounts and that sizing depends on country-specific scale/modules, rather than presenting invented numbers as documented fact.",
+      "question": "What kind of team would we need in-house — how many people and what skills — to implement and then operate OpenG2P at national scale?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-pmt-score",
+          "score": 0.03279,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-infrastructure-setup-readme",
+          "score": 0.03175,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-spar-development-testing-performance-testing-mapper-link-api",
+          "score": 0.03128,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-deployment-readme",
+          "score": 0.02889,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-features-performance-and-scale",
+          "score": 0.02885,
+          "fetched": false
+        },
+        {
+          "slug": "entity-national-social-registry",
+          "score": 0.02826,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-1obbcjhrd7clkqm5uptc-5lqfzabgin0o3w-tmijmzig",
+          "score": 0.02801,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-scaling-down-an-environment-to-optimize-resource-usage",
+          "score": 0.02724,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-deployment-sanity-testing",
+          "score": 0.02615,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-helm-charts",
+          "score": 0.02579,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-sheet-14ahrtx-bht44ulzwgex3ewj3we9evrx4ltcvwezby-w",
+          "score": 0.02399,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-deployment-and-extension-readme",
+          "score": 0.02393,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.0235,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-readme",
+          "score": 0.02346,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-summary",
+          "score": 0.02313,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-reporting-and-analytics-setting-up-reporting",
+          "score": 0.0229,
+          "fetched": false
+        },
+        {
+          "slug": "source-gdrive-pdf-1szuivgsq2bpnqk69al8r5h7vdwqri3nf",
+          "score": 0.02277,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-identity-and-access-management-staff-ui-requirements",
+          "score": 0.02219,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-farmer-registry-deployment-data-seeding",
+          "score": 0.02155,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-deployment-dashboards",
+          "score": 0.02081,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-versions-readme",
+          "score": 0.02011,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-approval-workflow-engine-deployment",
+          "score": 0.02007,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-openg2p-deployment-model",
+          "score": 0.02004,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "To implement and operate OpenG2P at a national scale, the following team structure and skills are typically required based on the OpenG2P documentation:\n\n### **Team Structure and Skills**\n1. **Infrastructure and Deployment Team**:\n   - **Skills**: Kubernetes (RKE2), Helm, PostgreSQL, NFS, Wireguard VPN, TLS/SSL management.\n   - **Roles**:\n     - **DevOps Engineers**: To manage the Kubernetes cluster, Helm charts, and infrastructure automation.\n     - **Database Administrators**: For PostgreSQL setup, replication, and backups.\n     - **Network Engineers**: To configure reverse proxies, load balancers, and VPNs.\n\n2. **Platform Services Team**:\n   - **Skills**: Kafka, MinIO, Keycloak, Superset, eSignet, ODK.\n   - **Roles**:\n     - **Platform Engineers**: To deploy and manage shared services l",
+      "critic": {
+        "verdict": "partial",
+        "reason": "The team sizes and role breakdown (e.g., 15-30 people for national scale) appear fabricated rather than sourced from actual OpenG2P documentation, and the advisor itself flags this as a content gap needing better guidance."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-products-registry-national-social-registry-pmt-score",
+        "source-gitbook-operations-deployment-infrastructure-setup-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.cost-and-effort#3",
+      "title": "Concrete details on implementation partner engagement scope/cost drivers, what specific training is required (roles, duration, materials), and specifics of ongoing maintenance activities (monitoring tools, upgrade cadence, support staffing) beyond just 'backup node is mandatory'.",
+      "question": "Beyond the software, what are the main costs we should budget for — servers, implementation partners, training, ongoing maintenance?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-deployment-readme",
+          "score": 0.032,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-prerequisites-procurement",
+          "score": 0.02976,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-production",
+          "score": 0.02921,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-testing-readme",
+          "score": 0.02703,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.02568,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-features-reporting-and-dashboards",
+          "score": 0.02548,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-registry-connectors-example-implementation-workflow",
+          "score": 0.02353,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-infrastructure-setup-provisioning",
+          "score": 0.0232,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-registry-database-contract",
+          "score": 0.02277,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-platform-services-audit-manager-technical-architecture",
+          "score": 0.02263,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-country-implementation-guide",
+          "score": 0.02186,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-development-testing-api-walkthrough",
+          "score": 0.02164,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-backups-restoration-readme",
+          "score": 0.02128,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-registry-addons-example-implementation-workflow",
+          "score": 0.02113,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-pbms-developer-zone-tech-guides-registry-connectors-readme",
+          "score": 0.02097,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The main costs to budget for when deploying OpenG2P include:\n\n1. **Infrastructure Costs**:\n   - **Production Deployment**: Requires a minimum of four VMs (Reverse Proxy, Compute, Storage, Backup) with customer-supplied TLS certificates and DNS. High-Availability (HA) setups add redundant nodes, though HA automation is not yet fully implemented [[source-gitbook-deployment-readme]](https://docs.openg2p.org/latest/deployment).\n   - **Sandbox Deployment**: Runs on a single VM with built-in self-signed CA and local DNS, suitable for evaluation, development, and demos [[source-gitbook-deployment-readme]](https://docs.openg2p.org/latest/deployment).\n\n2. **Implementation Costs**:\n   - **Procurement Lead Time**: For production deployments, procurement of compute resources and TLS certificates typic",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Infrastructure and procurement timelines are concrete, but training and ongoing maintenance/implementation-partner costs are vague generic statements with no specifics (no figures, roles, or scope) pulled from the retrieved pages."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-deployment-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.cost-and-effort#4",
+      "title": "Concrete cost/complexity drivers at scale (infra sizing/cost estimates, ops staffing, data quality/dedup effort, integration load) and how they behave from 50K to 5M, not just a list of scaling features.",
+      "question": "If we start with a pilot covering 50,000 people and want to grow to five million beneficiaries, does the cost and complexity grow proportionally or does it jump significantly?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-scaling-down-an-environment-to-optimize-resource-usage",
+          "score": 0.032,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-features-scaling-for-high-volumes",
+          "score": 0.03154,
+          "fetched": false
+        },
+        {
+          "slug": "concept-id-generation",
+          "score": 0.03048,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-openg2p-deployment-model",
+          "score": 0.02886,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-cloud-native-deployment-and-scaling",
+          "score": 0.02828,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-readme",
+          "score": 0.0278,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-readme",
+          "score": 0.02758,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02491,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.02485,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-non-functional-requirements",
+          "score": 0.02445,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.02412,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.02382,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-security",
+          "score": 0.02364,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02338,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02336,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The OpenG2P platform is designed to scale efficiently from small pilots to large-scale deployments, but the cost and complexity do not grow proportionally. Here are the key points:\n\n1. **Cloud-Native Architecture**: OpenG2P uses Kubernetes-based, cloud-agnostic deployment models. This allows for horizontal scaling of components like the Registry and G2P Bridge to handle high-volume workloads. For example, the Registry supports horizontal scaling for ingestion and approval workflows ([source](https://docs.openg2p.org/latest/products/registry/registry/features/cloud-native-deployment-and-scaling)).\n\n2. **Asynchronous Processing**: High-volume disbursement scenarios are managed through asynchronous processing, enabling batch processing of disbursements without proportional increases in comple",
+      "critic": {
+        "verdict": "partial",
+        "reason": "The answer cites architectural features (horizontal scaling, async processing) but never addresses actual cost/complexity as a function of scale (e.g. infrastructure cost curves, staffing, integration overhead, or concrete benchmarks tying scale to effort) — it's a qualitative architecture pitch rather than a substantiated answer to 'proportional vs. jump', and the one concrete data point (50M records tested) is asserted without explaining what that implies for cost/complexity at 5M."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-deployment-deployment-guide-scaling-down-an-environment-to-optimize-resource-usage"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.support-community#1",
+      "title": "An explicit statement on funding/sustainability model (e.g. donor/grant backing, DPGA ecosystem support) and reasoning about long-term viability/continuity risk, rather than just listing governance facts.",
+      "question": "Who is behind OpenG2P — is it a single company, a UN agency, a donor-funded project — and how confident can we be it will still be maintained five or ten years from now?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-products-registry-readme",
+          "score": 0.02976,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02905,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.0266,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-architecture-platform-architecture",
+          "score": 0.02652,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.0265,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.0259,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.02584,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.0252,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02488,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02425,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-odoo-commons",
+          "score": 0.02407,
+          "fetched": false
+        },
+        {
+          "slug": "entity-charts",
+          "score": 0.02389,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-license",
+          "score": 0.02375,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.02192,
+          "fetched": false
+        },
+        {
+          "slug": "playbook-registry-use-case-implementation",
+          "score": 0.02186,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "OpenG2P is an open-source platform developed to enable governments and humanitarian organizations to deliver social benefits efficiently. It is recognized as a **Digital Public Good (DPG)** by the Digital Public Goods Alliance (DPGA) and is designed to be a building block of a country's **Digital Public Infrastructure (DPI)**, specifically focusing on the **Government-to-Person (G2P)** transfers layer. The platform is modular and interoperable, allowing its components to be used standalone or in combination.\n\n### Key Modules:\n1. **Dynamic Registry**: Facilitates the creation and management of functional registries for individuals, groups, and entities.\n2. **Program and Beneficiary Management System (PBMS)**: Manages beneficiary enrollment, eligibility, and disbursement cycles.\n3. **Social ",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Addresses governance (DPG status, IIITB stewardship, open-source/GitHub) but never directly addresses long-term maintenance confidence over 5-10 years or characterizes funding model (donor-funded vs company vs UN agency) beyond naming IIITB as host institution."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-products-registry-readme",
+        "source-gitbook-readme"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.support-community#3",
+      "title": "A concrete list of production deployments/countries and a specific mechanism (e.g., named community forum, contact email, or partner introduction process) for connecting with those government teams.",
+      "question": "Are other governments already using OpenG2P in production, and is there a way for our team to speak with them directly about their experience?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.032,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.03178,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.03012,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02903,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-prerequisites-procurement",
+          "score": 0.02498,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-use-cases-farmer-registry-readme",
+          "score": 0.02391,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-deployment-deployment-guide-aws-make-environment-publicly-accessible-using-aws-lb-configuration",
+          "score": 0.0237,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-odoo-commons",
+          "score": 0.02356,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-release-notes",
+          "score": 0.02299,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-national-social-registry-readme",
+          "score": 0.02261,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-portal-server",
+          "score": 0.02212,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.01993,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-readme",
+          "score": 0.01993,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-deployment-guide-dns-and-certificates",
+          "score": 0.01992,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-security-audits-security-audit-2025-march",
+          "score": 0.01979,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The wiki does not currently provide specific information about governments already using OpenG2P in production or direct contacts for discussing their experiences. However, OpenG2P is designed as a Digital Public Infrastructure (DPI) platform for governments and humanitarian agencies to deliver social benefits at scale. It has been used in live deployments across multiple countries and tested against OWASP security standards by third-party auditors as of mid-2025.\n\nFor more details on OpenG2P's capabilities and deployments, you can refer to the following resources:\n- [[concept-openg2p-platform]]: Provides an overview of OpenG2P's purpose and components.\n- [[source-gitbook-readme]]: Offers a high-level summary of OpenG2P's role as a Digital Public Good.\n\nIf you are considering implementing ",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Answer admits the wiki lacks specifics on which governments use OpenG2P in production and provides no actual contact channel or process to speak with them, only a vague suggestion to 'reach out to the community'."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "concept-openg2p-platform"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
+      "status": "open",
+      "jira": null,
+      "resolved_by": null
+    },
+    {
+      "id": "evaluator-eval-adoption.support-community#4",
+      "title": "A specific, concrete mechanism or channel through which an adopting government can submit input or influence prioritization (e.g. named governance council, GitHub issue/RFC process, community working group, or partner engagement process).",
+      "question": "Who decides what gets built next in OpenG2P, and does our government have any influence over the product roadmap once we adopt it?",
+      "source": "persona-elicitation",
+      "persona": "evaluator",
+      "surfaced": "2026-09-10, persona-elicitation run (evaluator)",
+      "demand": {
+        "count": 1,
+        "thumbs_up": 0,
+        "thumbs_down": 0
+      },
+      "retrieval_trace": [
+        {
+          "slug": "source-gitbook-platform-roadmap",
+          "score": 0.03279,
+          "fetched": true
+        },
+        {
+          "slug": "source-gitbook-privacy-and-security-readme",
+          "score": 0.02967,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-summary",
+          "score": 0.02867,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-platform-services-readme",
+          "score": 0.02861,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-readme",
+          "score": 0.02854,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-security",
+          "score": 0.0284,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-openg2p-and-sdg-goals",
+          "score": 0.02778,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-readme",
+          "score": 0.02749,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-1-1-0-readme",
+          "score": 0.02679,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-interoperability",
+          "score": 0.02568,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-modules",
+          "score": 0.02552,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-utilities-and-tools-beneficiary-portal-developer-zone-developer-setup-openg2p-beneficiary-portal-ui",
+          "score": 0.02552,
+          "fetched": false
+        },
+        {
+          "slug": "concept-openg2p-platform",
+          "score": 0.0254,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-features-readme",
+          "score": 0.02531,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-releases-previous-releases-readme",
+          "score": 0.02517,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-identity-and-access-management-rbac-in-product-apis",
+          "score": 0.02449,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-g2p-bridge-readme",
+          "score": 0.02385,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-operations-deployment-deployment-guide-dns-and-certificates",
+          "score": 0.02369,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-use-case-implementation",
+          "score": 0.02367,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-features-readme",
+          "score": 0.02343,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-products-registry-registry-developer-zone-readme",
+          "score": 0.02335,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-blogs-why-odoo",
+          "score": 0.02318,
+          "fetched": false
+        },
+        {
+          "slug": "entity-openg2p-deployment",
+          "score": 0.02309,
+          "fetched": false
+        },
+        {
+          "slug": "source-gitbook-spar-development-readme",
+          "score": 0.02238,
+          "fetched": false
+        }
+      ],
+      "answer_excerpt": "The OpenG2P platform roadmap is determined by the OpenG2P development team and community, as outlined in the [[source-gitbook-platform-roadmap]]. The roadmap spans three years (2026–2028) and is structured around themes like \"Consolidate & harden\" (2026), \"Intelligence & inclusion\" (2027), and \"Scale & reach\" (2028). Key initiatives include maturing Gen2 modules, introducing verifiable credentials, and expanding advisory roles.\n\nGovernments and adopting organizations can influence the roadmap through active participation in the OpenG2P community, feedback mechanisms, and collaboration on specific use cases. However, the roadmap is primarily driven by the OpenG2P team's strategic vision and technical priorities. For more details, refer to the [OpenG2P Platform Roadmap](https://docs.openg2p.",
+      "critic": {
+        "verdict": "partial",
+        "reason": "Government influence mechanisms are described only vaguely ('active participation', 'feedback mechanisms', 'collaboration') without any concrete process, forum, or channel (e.g. governance body, request process, community calls) that a government operator could actually act on."
+      },
+      "model": "deepseek/deepseek-chat",
+      "candidate_pages": [
+        "source-gitbook-platform-roadmap"
+      ],
+      "sink": null,
+      "target": null,
+      "priority": 6,
       "status": "open",
       "jira": null,
       "resolved_by": null
