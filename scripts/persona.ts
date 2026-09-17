@@ -16,6 +16,14 @@
  *   npm run persona -- operator     # explicit persona
  *   npm run persona -- operator --only spar-bulk-link-fa,spar-add-bank
  *   npm run persona -- operator --limit 3
+ *   npm run persona -- evaluator --only-failed   # regression: re-run prior gaps only
+ *
+ * Cost knobs (input tokens dominate — every iteration re-sends the whole context):
+ *   PERSONA_MAX_ITERATIONS   cap the tool loop for bulk runs (default 10)
+ *   MAX_TOOL_ITERATIONS      interactive-chat cap (default 20)
+ *   CHAT_INDEX_SUMMARY_CHARS trim the inlined wiki index (default 40; 0 = titles only)
+ *   TOOL_RESULT_BUDGET       cap accumulated tool output (default 120000 chars)
+ *   INPUT_COST_PER_MTOK      $/1M input tokens for the run estimate (default 1.0)
  *
  * Env (.env):
  *   OPENROUTER_API_KEY / OPENROUTER_MODEL   the advisor answer model
@@ -47,6 +55,11 @@ const RED = "\x1b[31m";
 const YELLOW = "\x1b[33m";
 const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
+
+/** Iteration cap for bulk persona runs (interactive chat keeps MAX_TOOL_ITERATIONS). */
+const PERSONA_MAX_ITERATIONS = Number(process.env.PERSONA_MAX_ITERATIONS ?? 10);
+/** $ per 1M input tokens, for the run-cost estimate. Default: Haiku 4.5. */
+const INPUT_COST_PER_MTOK = Number(process.env.INPUT_COST_PER_MTOK ?? 1.0);
 
 interface BankQuestion {
   id: string;
@@ -155,21 +168,46 @@ function kebab(s: string): string {
     .slice(0, 60);
 }
 
-function parseArgs(argv: string[]): { persona: string; only: Set<string> | null; limit: number | null } {
+function parseArgs(argv: string[]): {
+  persona: string;
+  only: Set<string> | null;
+  limit: number | null;
+  onlyFailed: boolean;
+} {
   const positional: string[] = [];
   let only: Set<string> | null = null;
   let limit: number | null = null;
+  let onlyFailed = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--only") only = new Set((argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean));
     else if (a === "--limit") limit = Math.max(1, Number(argv[++i] ?? "0")) || null;
+    else if (a === "--only-failed") onlyFailed = true;
     else positional.push(a);
   }
-  return { persona: positional[0] ?? "operator", only, limit };
+  return { persona: positional[0] ?? "operator", only, limit, onlyFailed };
+}
+
+/**
+ * Regression mode: the question ids that produced a gap in the PREVIOUS run.
+ * Re-running just these is the cheap way to check whether a documentation or
+ * retrieval fix actually landed — a full bank re-run costs many times more and
+ * mostly re-confirms questions that already pass.
+ */
+async function previouslyFailedIds(outPath: string): Promise<Set<string> | null> {
+  try {
+    const prior = JSON.parse(await readFile(outPath, "utf8")) as { gaps?: GapRecord[] };
+    const ids = (prior.gaps ?? [])
+      .map((g) => g.id.replace(/^[a-z]+-/, "")) // gap id is `<persona>-<questionId>`
+      .filter(Boolean);
+    return ids.length > 0 ? new Set(ids) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function main(): Promise<void> {
-  const { persona, only, limit } = parseArgs(process.argv.slice(2));
+  const { persona, only, limit, onlyFailed } = parseArgs(process.argv.slice(2));
 
   // Prefer the taxonomy-derived bank the wiki generates (elicit persona-generate),
   // which lives versioned alongside the taxonomy it came from. Fall back to a
@@ -195,7 +233,18 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   console.error(`${DIM}[persona] bank: ${bankPath}${RESET}`);
+  const outPath = process.env.PERSONA_OUT || resolve(__dirname, "..", "data", "persona-gaps", `${persona}.json`);
+
   let questions = bank.questions;
+  if (onlyFailed) {
+    const failedIds = await previouslyFailedIds(outPath);
+    if (!failedIds) {
+      console.error(`${YELLOW}--only-failed: no prior gaps found in ${outPath}; nothing to re-run.${RESET}`);
+      process.exit(0);
+    }
+    questions = questions.filter((q) => failedIds.has(q.id));
+    console.error(`${DIM}[persona] regression mode — re-running ${questions.length} previously-failing question(s).${RESET}`);
+  }
   if (only) questions = questions.filter((q) => only.has(q.id));
   if (limit) questions = questions.slice(0, limit);
   if (questions.length === 0) {
@@ -219,11 +268,47 @@ async function main(): Promise<void> {
     `${DIM}[persona] ${persona} | ${questions.length} questions | answerer=${answerer.model} (openrouter) | critic=${criticModel} (claude cli)${RESET}\n`,
   );
 
+  // Persist after every question, not just at the end. A run is expensive; a
+  // crash, a rate-limit abort, or Ctrl-C used to discard the whole thing.
+  // Partial results are still useful — and still triage-able.
+  async function persist(): Promise<void> {
+    const graded = summary.length;
+    const passed = summary.filter((x) => x.verdict === "answered").length;
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(
+      outPath,
+      JSON.stringify(
+        {
+          persona,
+          answerer: answerer.model,
+          critic: criticModel,
+          generated_at: new Date().toISOString(),
+          attempted: questions.length,
+          graded,
+          errored_count: errored.length,
+          pass_rate: graded > 0 ? passed / graded : 0,
+          coverage: questions.length > 0 ? graded / questions.length : 0,
+          complete: graded + errored.length >= questions.length,
+          input_tokens: costs.reduce((a, c) => a + c.inputTokens, 0),
+          costs,
+          errored,
+          gaps: [...gaps].sort((a, b) => b.priority - a.priority),
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
   const surfaced = `${new Date().toISOString().slice(0, 10)}, persona-elicitation run (${persona})`;
   const gaps: GapRecord[] = [];
   const summary: { id: string; verdict: CriticVerdict; missing: string }[] = [];
   /** Questions that never produced an answer — untested, not passed and not failed. */
   const errored: { id: string; reason: string }[] = [];
+  /** Per-question context cost. Every tool iteration re-sends the whole
+   *  conversation, so input tokens (not output) dominate the bill; measuring
+   *  per question shows which few questions drive most of the spend. */
+  const costs: { id: string; iterations: number; inputTokens: number }[] = [];
 
   for (const bq of questions) {
     tracer.reset();
@@ -241,12 +326,21 @@ async function main(): Promise<void> {
         ],
         temperature: 0.3,
         forceToolOnFirstIteration: true,
+        // Bulk runs cap the tail: an unbounded loop can spend many iterations
+        // re-sending the full context for marginal gain. Interactive chat keeps
+        // the higher default.
+        maxIterations: PERSONA_MAX_ITERATIONS,
         onContent: (d) => {
           answer += d;
         },
         onToolCall: () => {},
       });
       answer = res.finalText || answer;
+      costs.push({
+        id: bq.id,
+        iterations: res.iterations,
+        inputTokens: Math.round(res.approxInputChars / 4), // ~4 chars/token
+      });
     } catch (e) {
       // NOT a gap — the question was never actually tested (context overflow,
       // network reset, ...). Track it so the summary can't overstate coverage
@@ -308,6 +402,8 @@ async function main(): Promise<void> {
         resolved_by: null,
       });
     }
+
+    await persist();
   }
 
   tracer.uninstall();
@@ -328,6 +424,23 @@ async function main(): Promise<void> {
       `${RED}${counts.failed ?? 0} failed${RESET} · ${RED}${errored.length} errored${RESET}\n` +
       `  pass rate ${passRate.toFixed(0)}% of ${graded} graded | coverage ${coverage.toFixed(0)}% (${graded}/${attempted} of the bank)`,
   );
+  // Cost profile — input tokens dominate, and a few retrieval-heavy questions
+  // usually drive most of the spend. Surfacing the top offenders makes the next
+  // optimisation obvious instead of guesswork.
+  if (costs.length > 0) {
+    const totalTokens = costs.reduce((a, c) => a + c.inputTokens, 0);
+    const avgIters = costs.reduce((a, c) => a + c.iterations, 0) / costs.length;
+    const est = (totalTokens / 1_000_000) * INPUT_COST_PER_MTOK;
+    console.error(
+      `${DIM}  ~${(totalTokens / 1000).toFixed(0)}K input tokens · avg ${avgIters.toFixed(1)} iterations/question · ` +
+        `est. $${est.toFixed(2)} input @ $${INPUT_COST_PER_MTOK}/MTok${RESET}`,
+    );
+    const top = [...costs].sort((a, b) => b.inputTokens - a.inputTokens).slice(0, 3);
+    console.error(
+      `${DIM}  most expensive: ${top.map((c) => `${c.id} (${(c.inputTokens / 1000).toFixed(0)}K, ${c.iterations} it)`).join(" · ")}${RESET}`,
+    );
+  }
+
   if (errored.length > 0) {
     console.error(
       `${YELLOW}  ${errored.length} question(s) were NEVER TESTED — the pass rate above excludes them.${RESET}`,
@@ -337,28 +450,7 @@ async function main(): Promise<void> {
   }
 
   gaps.sort((a, b) => b.priority - a.priority);
-  const outPath = process.env.PERSONA_OUT || resolve(__dirname, "..", "data", "persona-gaps", `${persona}.json`);
-  await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(
-    outPath,
-    JSON.stringify(
-      {
-        persona,
-        answerer: answerer.model,
-        critic: criticModel,
-        generated_at: new Date().toISOString(),
-        attempted,
-        graded,
-        errored_count: errored.length,
-        pass_rate: graded > 0 ? passed / graded : 0,
-        coverage: attempted > 0 ? graded / attempted : 0,
-        errored,
-        gaps,
-      },
-      null,
-      2,
-    ),
-  );
+  await persist();
   console.error(`${DIM}[persona] wrote ${gaps.length} gap record(s) → ${outPath}${RESET}`);
 }
 

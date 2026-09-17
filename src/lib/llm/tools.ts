@@ -25,7 +25,11 @@ import type {
 } from "openai/resources/chat/completions.mjs";
 import { getWikiClient, type PageType } from "../wiki/client";
 
-const MAX_ITERATIONS = 20;
+// Each iteration re-sends the ENTIRE context (system prompt + inlined index +
+// all accumulated tool results), so iteration count multiplies input-token cost.
+// Tunable so bulk runs (the persona harness) can cap the tail without changing
+// interactive chat behaviour.
+const MAX_ITERATIONS = Number(process.env.MAX_TOOL_ITERATIONS ?? 20);
 // Cumulative cap on tool-result text carried in the conversation. Every
 // iteration re-sends ALL prior tool results, so unbounded accumulation is what
 // drives requests past the model's context limit (a persona run hit ~457K
@@ -377,6 +381,11 @@ export interface RunToolLoopResult {
   finalText: string;
   iterations: number;
   toolCalls: ToolCallObservation[];
+  /** Total characters of message payload sent across all iterations.
+   *  Because every iteration re-sends the whole conversation, this is the real
+   *  driver of input-token cost — measured directly rather than estimated from
+   *  the provider, so it works identically on any backend. ~4 chars/token. */
+  approxInputChars: number;
 }
 
 /**
@@ -432,6 +441,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
 
   let finalText = "";
   let iterations = 0;
+  let approxInputChars = 0;
 
   for (let i = 0; i < maxIters; i++) {
     iterations = i + 1;
@@ -443,6 +453,13 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
       i === 0 && args.forceToolOnFirstIteration ? "required" : "auto";
 
     const { temperatureParam } = await import("../llm");
+    // Measure what we're about to send. Every iteration re-ships the whole
+    // conversation, so this accumulates the true input-token driver.
+    for (const m of messages) {
+      const c = (m as { content?: unknown }).content;
+      approxInputChars += typeof c === "string" ? c.length : c ? JSON.stringify(c).length : 0;
+    }
+
     const stream = await args.client.chat.completions.create({
       model: args.model,
       messages,
@@ -561,7 +578,7 @@ export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopRes
     args.onContent(finalText);
   }
 
-  return { finalText, iterations, toolCalls: observed };
+  return { finalText, iterations, toolCalls: observed, approxInputChars };
 }
 
 function safeParse(json: string): unknown {
