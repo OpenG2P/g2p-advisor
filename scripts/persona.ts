@@ -58,8 +58,11 @@ const RESET = "\x1b[0m";
 
 /** Iteration cap for bulk persona runs (interactive chat keeps MAX_TOOL_ITERATIONS). */
 const PERSONA_MAX_ITERATIONS = Number(process.env.PERSONA_MAX_ITERATIONS ?? 10);
-/** $ per 1M input tokens, for the run-cost estimate. Default: Haiku 4.5. */
+/** $ per 1M tokens, for the run-cost estimate. Defaults: Haiku 4.5 ($1 / $5).
+ *  Cache reads bill at ~0.1x input and cache writes at ~1.25x — without those
+ *  multipliers a cached run looks ~10x more expensive than it is. */
 const INPUT_COST_PER_MTOK = Number(process.env.INPUT_COST_PER_MTOK ?? 1.0);
+const OUTPUT_COST_PER_MTOK = Number(process.env.OUTPUT_COST_PER_MTOK ?? 5.0);
 
 interface BankQuestion {
   id: string;
@@ -309,6 +312,10 @@ async function main(): Promise<void> {
    *  conversation, so input tokens (not output) dominate the bill; measuring
    *  per question shows which few questions drive most of the spend. */
   const costs: { id: string; iterations: number; inputTokens: number }[] = [];
+  /** Real billed usage (Anthropic path). Cache reads are the whole point of
+   *  prompt caching, so the cost line must weight them, not count raw tokens. */
+  const billed = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let haveUsage = false;
 
   for (const bq of questions) {
     tracer.reset();
@@ -342,6 +349,13 @@ async function main(): Promise<void> {
         iterations: res.iterations,
         inputTokens: Math.round(res.approxInputChars / 4), // ~4 chars/token
       });
+      if (res.usage) {
+        haveUsage = true;
+        billed.input += res.usage.input;
+        billed.output += res.usage.output;
+        billed.cacheRead += res.usage.cacheRead;
+        billed.cacheWrite += res.usage.cacheWrite;
+      }
     } catch (e) {
       // NOT a gap — the question was never actually tested (context overflow,
       // network reset, ...). Track it so the summary can't overstate coverage
@@ -431,11 +445,28 @@ async function main(): Promise<void> {
   if (costs.length > 0) {
     const totalTokens = costs.reduce((a, c) => a + c.inputTokens, 0);
     const avgIters = costs.reduce((a, c) => a + c.iterations, 0) / costs.length;
-    const est = (totalTokens / 1_000_000) * INPUT_COST_PER_MTOK;
-    console.error(
-      `${DIM}  ~${(totalTokens / 1000).toFixed(0)}K input tokens · avg ${avgIters.toFixed(1)} iterations/question · ` +
-        `est. $${est.toFixed(2)} input @ $${INPUT_COST_PER_MTOK}/MTok${RESET}`,
-    );
+    if (haveUsage) {
+      // Real billing: full-price input + cache reads at 0.1x + writes at 1.25x.
+      const cost =
+        ((billed.input + billed.cacheRead * 0.1 + billed.cacheWrite * 1.25) / 1_000_000) * INPUT_COST_PER_MTOK +
+        (billed.output / 1_000_000) * OUTPUT_COST_PER_MTOK;
+      const cachedPct =
+        (billed.cacheRead / Math.max(1, billed.input + billed.cacheRead + billed.cacheWrite)) * 100;
+      console.error(
+        `${DIM}  billed: ${(billed.input / 1000).toFixed(0)}K input + ${(billed.cacheRead / 1000).toFixed(0)}K cache-read ` +
+          `+ ${(billed.cacheWrite / 1000).toFixed(0)}K cache-write + ${(billed.output / 1000).toFixed(0)}K output · ` +
+          `${cachedPct.toFixed(0)}% cached · avg ${avgIters.toFixed(1)} it/question · ACTUAL ~$${cost.toFixed(3)}${RESET}`,
+      );
+      console.error(
+        `${DIM}  (uncached this would have been ~$${((totalTokens / 1_000_000) * INPUT_COST_PER_MTOK).toFixed(2)})${RESET}`,
+      );
+    } else {
+      const est = (totalTokens / 1_000_000) * INPUT_COST_PER_MTOK;
+      console.error(
+        `${DIM}  ~${(totalTokens / 1000).toFixed(0)}K input tokens · avg ${avgIters.toFixed(1)} iterations/question · ` +
+          `est. $${est.toFixed(2)} input @ $${INPUT_COST_PER_MTOK}/MTok (no cache data)${RESET}`,
+      );
+    }
     const top = [...costs].sort((a, b) => b.inputTokens - a.inputTokens).slice(0, 3);
     console.error(
       `${DIM}  most expensive: ${top.map((c) => `${c.id} (${(c.inputTokens / 1000).toFixed(0)}K, ${c.iterations} it)`).join(" · ")}${RESET}`,
