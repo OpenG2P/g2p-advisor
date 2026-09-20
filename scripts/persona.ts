@@ -320,6 +320,7 @@ async function main(): Promise<void> {
       const res = await runToolLoop({
         client: answerer.client,
         model: answerer.model,
+        anthropic: answerer.anthropic,
         messages: [
           { role: "system", content: system },
           { role: "user", content: bq.q },

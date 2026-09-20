@@ -115,6 +115,7 @@ export async function streamPhase2Turn(args: {
         const result = await runToolLoop({
           client: llm.client,
           model: llm.model,
+          anthropic: llm.anthropic,
           messages: initialMessages,
           temperature: 0.2,
           onContent: (delta) => {

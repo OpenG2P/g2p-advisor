@@ -74,6 +74,7 @@ export async function POST(req: Request): Promise<Response> {
         const result = await runToolLoop({
           client: llm.client,
           model: llm.model,
+          anthropic: llm.anthropic,
           messages: initialMessages,
           temperature: 0.3,
           onContent: (delta) => send({ type: "delta", text: delta }),

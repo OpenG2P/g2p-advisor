@@ -51,6 +51,7 @@ async function main(): Promise<void> {
   const result = await runToolLoop({
     client: llm.client,
     model: llm.model,
+    anthropic: llm.anthropic,
     messages,
     temperature: 0.3,
     forceToolOnFirstIteration: true,
@@ -68,8 +69,15 @@ async function main(): Promise<void> {
     },
   });
 
+  const u = result.usage;
+  const cacheNote = u
+    ? ` | tokens in=${u.input} out=${u.output} cache_read=${u.cacheRead} cache_write=${u.cacheWrite}` +
+      (u.cacheRead + u.cacheWrite > 0
+        ? ` (${((u.cacheRead / Math.max(1, u.cacheRead + u.cacheWrite + u.input)) * 100).toFixed(0)}% of input served from cache)`
+        : " (no caching)")
+    : "";
   console.error(
-    `\n\n${DIM}[ask] done — ${result.iterations} iteration(s), ${result.toolCalls.length} tool call(s).${RESET}`,
+    `\n\n${DIM}[ask] done — ${result.iterations} iteration(s), ${result.toolCalls.length} tool call(s)${cacheNote}.${RESET}`,
   );
 }
 

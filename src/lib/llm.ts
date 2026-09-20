@@ -34,6 +34,7 @@
 
 import "server-only";
 import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 
 export type LLMProvider = "openai" | "groq" | "gemini" | "anthropic" | "openrouter";
 export type LLMMode = "chat" | "project" | "build";
@@ -42,6 +43,11 @@ export interface LLMConfig {
   client: OpenAI;
   model: string;
   provider: LLMProvider;
+  /** Native Anthropic client, present only when provider === "anthropic".
+   *  The OpenAI-compatible endpoint cannot express `cache_control`, so the
+   *  Anthropic path uses its own SDK to get prompt caching — worth ~40-60% of
+   *  input spend on retrieval-heavy runs. Absent for every other provider. */
+  anthropic?: Anthropic;
 }
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
@@ -190,5 +196,11 @@ export function getLLM(mode: LLMMode): LLMConfig {
     globalForLLM._llmLogged!.add(key);
     console.log(`[llm] mode=${mode} provider=${provider} model=${model}`);
   }
-  return { client, model, provider };
+  // For Anthropic, also hand back a native client so the tool loop can use
+  // prompt caching (`cache_control`), which the OpenAI-compat endpoint cannot
+  // express. Same key, same model — only the wire protocol differs.
+  const anthropic =
+    provider === "anthropic" ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }) : undefined;
+
+  return { client, model, provider, anthropic };
 }

@@ -23,7 +23,15 @@ import type {
   ChatCompletionTool,
   ChatCompletionMessageToolCall,
 } from "openai/resources/chat/completions.mjs";
+import Anthropic from "@anthropic-ai/sdk";
 import { getWikiClient, type PageType } from "../wiki/client";
+
+// Anthropic message shapes. Aliased locally so the Anthropic-native loop below
+// stays readable next to the OpenAI-shaped one.
+type AnthropicTool = Anthropic.Tool;
+type AnthropicMessageParam = Anthropic.MessageParam;
+type AnthropicContentBlock = Anthropic.ContentBlockParam;
+type AnthropicToolUseBlock = Anthropic.ToolUseBlock;
 
 // Each iteration re-sends the ENTIRE context (system prompt + inlined index +
 // all accumulated tool results), so iteration count multiplies input-token cost.
@@ -242,6 +250,10 @@ export interface RunToolLoopArgs {
   /** When provided, exposes flag_wiki_gap as a tool. Chat mode uses this; the
    *  prompt instructs the model to ASK the user before calling. */
   gapWriter?: GapWriterContext;
+  /** Native Anthropic client. When present, the Anthropic-native loop runs
+   *  instead of the OpenAI-shaped one, enabling prompt caching. Callers just
+   *  pass `llm.anthropic` through; it is undefined for every other provider. */
+  anthropic?: Anthropic;
   /** When true, forces the model to invoke a tool on the FIRST iteration of
    *  this turn (`tool_choice: "required"`). Subsequent iterations revert to
    *  `"auto"` so the model can produce its final answer. Used by Chat mode
@@ -381,6 +393,10 @@ export interface RunToolLoopResult {
   finalText: string;
   iterations: number;
   toolCalls: ToolCallObservation[];
+  /** Real token usage, Anthropic path only. `cacheRead` vs `cacheWrite` is how
+   *  you verify prompt caching is actually working: after the first call the
+   *  reads should dominate, billed at ~0.1x. */
+  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   /** Total characters of message payload sent across all iterations.
    *  Because every iteration re-sends the whole conversation, this is the real
    *  driver of input-token cost — measured directly rather than estimated from
@@ -430,14 +446,30 @@ function enforceToolResultBudget(messages: ChatCompletionMessageParam[]): number
   return elided;
 }
 
+/** The tool set for a turn: wiki tools, plus the optional recording / gap-writer
+ *  tools. Shared so both the OpenAI and Anthropic loops expose the same surface. */
+function buildToolList(
+  recording?: RecordingContext,
+  gapWriter?: GapWriterContext,
+): ChatCompletionTool[] {
+  const tools: ChatCompletionTool[] = [...WIKI_TOOLS];
+  if (recording) tools.push(...RECORDING_TOOLS);
+  if (gapWriter) tools.push(...GAP_WRITER_TOOLS);
+  return tools;
+}
+
 export async function runToolLoop(args: RunToolLoopArgs): Promise<RunToolLoopResult> {
+  // Anthropic gets the native path (prompt caching); everyone else the
+  // OpenAI-shaped one. Same inputs, same result shape, so callers don't branch.
+  if (args.anthropic) {
+    return runToolLoopAnthropic({ ...args, anthropic: args.anthropic });
+  }
+
   const messages = [...args.messages];
   const maxIters = args.maxIterations ?? MAX_ITERATIONS;
   const temperature = args.temperature ?? 0.2;
   const observed: ToolCallObservation[] = [];
-  const tools: ChatCompletionTool[] = [...WIKI_TOOLS];
-  if (args.recording) tools.push(...RECORDING_TOOLS);
-  if (args.gapWriter) tools.push(...GAP_WRITER_TOOLS);
+  const tools = buildToolList(args.recording, args.gapWriter);
 
   let finalText = "";
   let iterations = 0;
@@ -748,4 +780,160 @@ async function dispatchTool(
   } catch (e) {
     return JSON.stringify({ error: `tool execution failed: ${(e as Error).message}` });
   }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Anthropic-native tool loop (prompt caching)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Why this exists alongside the OpenAI-shaped loop above: `cache_control` is an
+// Anthropic-native parameter and is not plumbed through the OpenAI-compatible
+// endpoint. Without it every request re-pays full price for a prefix that never
+// changes — measured at ~22K tokens of inlined wiki index, re-sent on every one
+// of ~4 iterations per question (~60% of input spend).
+//
+// Caching is a PREFIX match over `tools → system → messages`. Our tools and
+// system prompt are byte-identical across every iteration AND every question in
+// a run, and only the question varies — close to the ideal case. A cache read
+// costs ~0.1x, and the prefix stays warm for the 5-minute default TTL, which a
+// back-to-back persona run comfortably stays inside.
+//
+// Crucially this changes only BILLING, not what the model sees: a cache hit
+// reconstructs a byte-identical prefix, so output quality is unaffected.
+
+/** OpenAI tool defs → Anthropic tool defs (`parameters` → `input_schema`). */
+function toAnthropicTools(tools: ChatCompletionTool[]): AnthropicTool[] {
+  return tools.map((t) => ({
+    name: t.function.name,
+    description: t.function.description ?? "",
+    input_schema: (t.function.parameters ?? { type: "object", properties: {} }) as AnthropicTool["input_schema"],
+  }));
+}
+
+/**
+ * Split the OpenAI-shaped message list into Anthropic's (system, messages).
+ * Anthropic carries the system prompt as a top-level parameter rather than a
+ * message, which is also what lets us mark it cacheable.
+ */
+function splitSystem(messages: ChatCompletionMessageParam[]): {
+  system: string;
+  rest: ChatCompletionMessageParam[];
+} {
+  const sys: string[] = [];
+  const rest: ChatCompletionMessageParam[] = [];
+  for (const m of messages) {
+    if (m.role === "system" && typeof m.content === "string") sys.push(m.content);
+    else rest.push(m);
+  }
+  return { system: sys.join("\n\n"), rest };
+}
+
+/** Same budget rule as the OpenAI path, applied to Anthropic tool_result blocks. */
+function enforceAnthropicBudget(messages: AnthropicMessageParam[]): number {
+  const blocks: { text: string; set: (v: string) => void }[] = [];
+  let total = 0;
+  for (const m of messages) {
+    if (m.role !== "user" || typeof m.content === "string") continue;
+    for (const b of m.content as AnthropicContentBlock[]) {
+      if (b.type === "tool_result" && typeof b.content === "string") {
+        const blk = b as { content: string };
+        total += blk.content.length;
+        blocks.push({ text: blk.content, set: (v) => (blk.content = v) });
+      }
+    }
+  }
+  if (total <= TOOL_RESULT_BUDGET) return 0;
+  const eligible = blocks.slice(0, Math.max(0, blocks.length - KEEP_RECENT_TOOL_RESULTS));
+  let elided = 0;
+  for (const b of eligible) {
+    if (total <= TOOL_RESULT_BUDGET) break;
+    if (b.text === ELIDED_NOTE) continue;
+    total -= b.text.length - ELIDED_NOTE.length;
+    b.set(ELIDED_NOTE);
+    elided++;
+  }
+  return elided;
+}
+
+export async function runToolLoopAnthropic(
+  args: RunToolLoopArgs & { anthropic: Anthropic },
+): Promise<RunToolLoopResult> {
+  const maxIters = args.maxIterations ?? MAX_ITERATIONS;
+  const { system, rest } = splitSystem(args.messages);
+  const tools = toAnthropicTools(buildToolList(args.recording, args.gapWriter));
+
+  const messages: AnthropicMessageParam[] = rest.map((m) => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
+  }));
+
+  const observed: ToolCallObservation[] = [];
+  let finalText = "";
+  let iterations = 0;
+  let approxInputChars = 0;
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+  for (let i = 0; i < maxIters; i++) {
+    iterations++;
+    approxInputChars +=
+      system.length + messages.reduce((a, m) => a + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length), 0);
+
+    const stream = args.anthropic.messages.stream({
+      model: args.model,
+      max_tokens: 8192,
+      temperature: args.temperature ?? 0.2,
+      // cache_control on the LAST system block caches the whole tools+system
+      // prefix. This is the single highest-value line in this file.
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+      tools,
+      // Force retrieval on the first iteration, same intent as the OpenAI path.
+      ...(args.forceToolOnFirstIteration && i === 0 ? { tool_choice: { type: "any" as const } } : {}),
+      messages,
+    });
+
+    // Only stream text to the caller once the model is actually answering; text
+    // emitted alongside tool calls is intermediate narration.
+    let sawToolUse = false;
+    let pending = "";
+    stream.on("text", (t: string) => {
+      pending += t;
+      if (!sawToolUse) args.onContent(t);
+    });
+
+    const msg = await stream.finalMessage();
+    usage.input += msg.usage.input_tokens ?? 0;
+    usage.output += msg.usage.output_tokens ?? 0;
+    usage.cacheRead += msg.usage.cache_read_input_tokens ?? 0;
+    usage.cacheWrite += msg.usage.cache_creation_input_tokens ?? 0;
+    const toolUses = msg.content.filter((b): b is AnthropicToolUseBlock => b.type === "tool_use");
+
+    if (toolUses.length === 0) {
+      finalText = msg.content
+        .filter((b) => b.type === "text")
+        .map((b) => (b as Anthropic.TextBlock).text)
+        .join("");
+      if (!finalText) finalText = pending;
+      return { finalText, iterations, toolCalls: observed, approxInputChars, usage };
+    }
+
+    sawToolUse = true;
+    messages.push({ role: "assistant", content: msg.content as AnthropicContentBlock[] });
+
+    const results: AnthropicContentBlock[] = [];
+    for (const tu of toolUses) {
+      const result = await dispatchTool(tu.name, JSON.stringify(tu.input), args.recording, args.gapWriter);
+      const preview = result.length > 200 ? `${result.slice(0, 200)}…` : result;
+      const obs: ToolCallObservation = { name: tu.name, arguments: tu.input, resultPreview: preview };
+      observed.push(obs);
+      args.onToolCall?.(obs);
+      results.push({ type: "tool_result", tool_use_id: tu.id, content: result } as AnthropicContentBlock);
+    }
+    messages.push({ role: "user", content: results });
+
+    const elided = enforceAnthropicBudget(messages);
+    if (elided > 0) console.warn(`[runToolLoopAnthropic] tool-result budget exceeded; elided ${elided} older result(s).`);
+  }
+
+  console.warn(`[runToolLoopAnthropic] hit maxIterations=${maxIters} without a final answer.`);
+  return { finalText, iterations, toolCalls: observed, approxInputChars, usage };
 }
