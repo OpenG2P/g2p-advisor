@@ -1,6 +1,7 @@
 {
-  "name": "g2p-advisor-v2",
+  "name": "g2p-advisor",
   "version": "0.1.0",
+  "license": "MPL-2.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
