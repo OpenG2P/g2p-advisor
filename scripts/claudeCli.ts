@@ -24,10 +24,22 @@ interface ClaudeJsonResult {
 
 export async function claudeGenerate(opts: ClaudeCliOptions): Promise<string> {
   const model = opts.model || process.env.CLAUDE_MODEL || "sonnet";
-  const args = ["-p", "--model", model, "--append-system-prompt", opts.system, "--output-format", "json"];
+  // Lean invocation: replace Claude Code's agent prompt and disable tools, MCP,
+  // skills and settings sources — the critic is pure text-in/text-out. Cuts
+  // per-call overhead from ~37K to under 1K tokens (measured 2026-12-19 in
+  // g2p-wiki, same CLI). CLAUDE_LEAN=0 restores the old agent-mode call.
+  const args =
+    process.env.CLAUDE_LEAN === "0"
+      ? ["-p", "--model", model, "--append-system-prompt", opts.system, "--output-format", "json"]
+      : [
+          "-p", "--model", model, "--system-prompt", opts.system,
+          "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+          "--setting-sources", "", "--no-session-persistence", "--output-format", "json",
+        ];
 
-  // Strip API-key env so the CLI always uses subscription (OAuth) auth — a stale
-  // ANTHROPIC_API_KEY in .env would otherwise be picked up and 401.
+  // Strip API-key env so the CLI always uses subscription (OAuth) auth. The
+  // advisor's own key is ADVISOR_ANTHROPIC_API_KEY (which the CLI ignores);
+  // these deletes guard against a plain ANTHROPIC_* exported in the shell.
   const childEnv = { ...process.env };
   delete childEnv.ANTHROPIC_API_KEY;
   delete childEnv.ANTHROPIC_AUTH_TOKEN;

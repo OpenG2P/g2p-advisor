@@ -6,7 +6,7 @@
  *   - "openai"     → api.openai.com,                                  default model: OPENAI_MODEL    or gpt-4o-mini
  *   - "groq"       → api.groq.com/openai/v1,                          default model: GROQ_MODEL      or llama-3.3-70b-versatile
  *   - "gemini"     → generativelanguage.googleapis.com/v1beta/openai, default model: GEMINI_MODEL    or gemini-2.5-flash
- *   - "anthropic"  → api.anthropic.com/v1,                            default model: ANTHROPIC_MODEL or claude-sonnet-4-6
+ *   - "anthropic"  → api.anthropic.com/v1,                            default model: ADVISOR_ANTHROPIC_MODEL or claude-sonnet-4-6
  *
  * Per-mode selection. Chat-mode, Project-mode (Phase 1 Discovery), and
  * Build-mode (Phase 2 codegen) can each run a different provider/model. Phase 1
@@ -27,7 +27,9 @@
  *   OPENAI_API_KEY=sk-...               (required if any mode uses openai)
  *   GROQ_API_KEY=gsk_...                (required if any mode uses groq)
  *   GEMINI_API_KEY=...                  (required if any mode uses gemini)
- *   ANTHROPIC_API_KEY=sk-ant-...        (required if any mode uses anthropic)
+ *   ADVISOR_ANTHROPIC_API_KEY=sk-ant-...  (required if any mode uses anthropic)
+ *     Named with an ADVISOR_ prefix so it never collides with the Claude Code
+ *     CLI, which treats a plain ANTHROPIC_API_KEY as its own credential.
  *
  * docExtract shares the "project" config since it operates on project data.
  */
@@ -56,6 +58,21 @@ const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai
 // Auth uses the standard `Authorization: Bearer <key>` header that the OpenAI
 // SDK sends. See https://docs.anthropic.com/en/api/openai-sdk
 const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1/";
+
+/**
+ * The advisor's Anthropic key. Renamed from ANTHROPIC_API_KEY (Dec 2026) so it
+ * can't leak into the Claude Code CLI's environment. Fail loudly if only the
+ * old name is present rather than surfacing a confusing auth error later.
+ */
+function anthropicApiKey(): string | undefined {
+  const key = process.env.ADVISOR_ANTHROPIC_API_KEY;
+  if (!key && process.env.ANTHROPIC_API_KEY) {
+    throw new Error(
+      "ANTHROPIC_API_KEY was renamed to ADVISOR_ANTHROPIC_API_KEY (and ANTHROPIC_MODEL to ADVISOR_ANTHROPIC_MODEL). Rename them in .env.",
+    );
+  }
+  return key;
+}
 // OpenRouter — unified OpenAI-compatible gateway to many vendors' models.
 // Model names use `<vendor>/<model>` slugs (e.g. anthropic/claude-sonnet-4.5).
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -92,10 +109,10 @@ function clientFor(provider: LLMProvider): OpenAI {
     }
     client = new OpenAI({ apiKey, baseURL: GEMINI_BASE_URL });
   } else if (provider === "anthropic") {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = anthropicApiKey();
     if (!apiKey) {
       throw new Error(
-        "ANTHROPIC_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'anthropic'.",
+        "ADVISOR_ANTHROPIC_API_KEY is not set. Required when any of CHAT_PROVIDER, PROJECT_PROVIDER, or BUILD_PROVIDER is 'anthropic'.",
       );
     }
     client = new OpenAI({ apiKey, baseURL: ANTHROPIC_BASE_URL });
@@ -161,13 +178,13 @@ function modelForMode(mode: LLMMode, provider: LLMProvider): string {
   if (mode === "build") {
     if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
     if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-pro";
-    if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+    if (provider === "anthropic") return process.env.ADVISOR_ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
     if (provider === "openrouter") return process.env.OPENROUTER_MODEL ?? "anthropic/claude-sonnet-4.5";
     return process.env.OPENAI_MODEL ?? "gpt-4o";
   }
   if (provider === "groq") return process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile";
   if (provider === "gemini") return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
-  if (provider === "anthropic") return process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+  if (provider === "anthropic") return process.env.ADVISOR_ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
   if (provider === "openrouter") return process.env.OPENROUTER_MODEL ?? "anthropic/claude-sonnet-4.5";
   return process.env.OPENAI_MODEL ?? "gpt-4o-mini";
 }
@@ -200,7 +217,7 @@ export function getLLM(mode: LLMMode): LLMConfig {
   // prompt caching (`cache_control`), which the OpenAI-compat endpoint cannot
   // express. Same key, same model — only the wire protocol differs.
   const anthropic =
-    provider === "anthropic" ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }) : undefined;
+    provider === "anthropic" ? new Anthropic({ apiKey: anthropicApiKey() }) : undefined;
 
   return { client, model, provider, anthropic };
 }
