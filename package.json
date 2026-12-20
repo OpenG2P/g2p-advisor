@@ -30,7 +30,7 @@
     "lucide-react": "^0.460.0",
     "mammoth": "^1.12.0",
     "next": "^14.2.18",
-    "openai": "^4.77.0",
+    "openai": "^7.80.0",
     "pdf-parse": "^1.1.1",
     "pg": "^8.13.1",
     "react": "^18.3.1",
@@ -38,7 +38,7 @@
     "react-markdown": "^9.0.1",
     "remark-gfm": "^4.0.0",
     "xlsx": "^0.18.5",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.15",
