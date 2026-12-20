@@ -54,7 +54,10 @@ const FEEDBACK_LOG = resolve("data/mcp-feedback.jsonl");
 const KEYS_FILE = resolve(process.env.MCP_KEYS_FILE ?? "data/mcp-keys.json");
 
 /**
- * Access tiers.
+ * Access: LOGIN-ONLY by default — every request needs a valid partner API key
+ * (401 otherwise). Set MCP_PUBLIC_ACCESS=1 to re-open the keyless public tier.
+ *
+ * Access tiers (when the public tier is enabled).
  *   public      no key: wiki search and reading, playbooks, gap reports, feedback,
  *               and the workflow *catalogue* (names only).
  *   subscriber  valid key: everything above plus workflow bodies (get_workflow)
@@ -66,6 +69,7 @@ interface Caller {
   client: string; // user-agent product, e.g. claude-code/2.1.353
   tenant: string; // "public" or the key's tenant
   key: string | null; // key id (not the secret)
+  limits?: KeyRecord["limits"];
 }
 
 interface KeyRecord {
@@ -75,6 +79,42 @@ interface KeyRecord {
   hash: string; // sha256 of the secret
   created: string;
   revoked?: string;
+  limits?: { per_minute?: number; per_day?: number }; // overrides the defaults below
+}
+
+const PUBLIC_ACCESS = process.env.MCP_PUBLIC_ACCESS === "1";
+
+/**
+ * Usage limits, per key, on tool calls and prompt fetches (handshakes and list
+ * calls are free). In-memory: counters reset when the server restarts — fine
+ * for a prototype; a hosted server would keep them in Redis/Postgres.
+ */
+const DEFAULT_PER_MINUTE = Number(process.env.MCP_LIMIT_PER_MINUTE ?? 30);
+const DEFAULT_PER_DAY = Number(process.env.MCP_LIMIT_PER_DAY ?? 1000);
+const usage = new Map<string, { minute: number[]; day: string; dayCount: number }>();
+
+/** Returns null if allowed (and counts it), else seconds until retry. */
+function takeQuota(c: Caller, units: number): { retryAfter: number; reason: string } | null {
+  if (units === 0) return null;
+  const id = c.key ?? "public";
+  const perMinute = c.limits?.per_minute ?? DEFAULT_PER_MINUTE;
+  const perDay = c.limits?.per_day ?? DEFAULT_PER_DAY;
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const u = usage.get(id) ?? { minute: [], day: today, dayCount: 0 };
+  if (u.day !== today) Object.assign(u, { day: today, dayCount: 0 });
+  u.minute = u.minute.filter((t) => now - t < 60_000);
+  if (u.dayCount + units > perDay) {
+    const midnight = Date.parse(`${today}T00:00:00Z`) + 86_400_000;
+    return { retryAfter: Math.ceil((midnight - now) / 1000), reason: `daily limit of ${perDay} calls reached` };
+  }
+  if (u.minute.length + units > perMinute) {
+    return { retryAfter: Math.max(1, Math.ceil((60_000 - (now - u.minute[0])) / 1000)), reason: `limit of ${perMinute} calls per minute reached` };
+  }
+  for (let i = 0; i < units; i++) u.minute.push(now);
+  u.dayCount += units;
+  usage.set(id, u);
+  return null;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -91,7 +131,7 @@ async function resolveCaller(req: IncomingMessage, client: string): Promise<Call
   }
   const h = sha256(secret);
   const k = keys.find((x) => x.hash === h && !x.revoked);
-  return k ? { client, tenant: k.tenant, key: k.id } : "invalid";
+  return k ? { client, tenant: k.tenant, key: k.id, limits: k.limits } : "invalid";
 }
 
 const isSubscriber = (c: Caller) => c.key !== null;
@@ -111,8 +151,8 @@ Use it for ANY question about OpenG2P: what it does, how components fit, deploym
 
 function instructionsFor(c: Caller): string {
   return isSubscriber(c)
-    ? `${INSTRUCTIONS_BASE}\n- For multi-step OpenG2P work (requirements analysis, building or customising a registry) call list_workflows, then get_workflow, and follow the method it returns.`
-    : `${INSTRUCTIONS_BASE}\n- Guided workflows (requirements analysis, registry customisation) are available to OpenG2P subscribers. list_workflows shows what exists; using one needs an API key — tell the user if they ask for one.`;
+    ? `${INSTRUCTIONS_BASE}\n- For multi-step OpenG2P work (requirements analysis, building or customising a registry, designing or delivering training) call list_workflows, then get_workflow, and follow the method it returns.`
+    : `${INSTRUCTIONS_BASE}\n- Guided workflows (requirements analysis, registry customisation, training) are available to OpenG2P subscribers. list_workflows shows what exists; using one needs an API key — tell the user if they ask for one.`;
 }
 
 interface Workflow {
@@ -527,15 +567,37 @@ const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   }
   const client = String(req.headers["user-agent"] ?? "unknown").split(" ")[0];
   const caller = await resolveCaller(req, client);
+  const deny = (status: number, message: string, headers: Record<string, string> = {}) =>
+    res
+      .writeHead(status, { "content-type": "application/json", ...headers })
+      .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message }, id: null }));
   if (caller === "invalid") {
     console.error(`[mcp] rejected ${client}: invalid or revoked API key`);
-    res
-      .writeHead(401, { "content-type": "application/json", "www-authenticate": 'Bearer realm="openg2p-mcp", error="invalid_token"' })
-      .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Invalid or revoked API key. Omit the key for public access." }, id: null }));
+    deny(401, "Invalid or revoked API key. Ask the OpenG2P team for a partner key.", {
+      "www-authenticate": 'Bearer realm="openg2p-mcp", error="invalid_token"',
+    });
+    return;
+  }
+  if (caller.key === null && !PUBLIC_ACCESS) {
+    console.error(`[mcp] rejected ${client}: no API key (server is login-only)`);
+    deny(401, "The OpenG2P knowledge server is for OpenG2P partners. Connect with your partner API key (Authorization: Bearer <key>).", {
+      "www-authenticate": 'Bearer realm="openg2p-mcp"',
+    });
     return;
   }
   try {
     const body = await readBody(req);
+    // Rate limits count only real work: tool calls and prompt fetches.
+    const msgs = (Array.isArray(body) ? body : [body]) as { method?: string }[];
+    const units = msgs.filter((m) => m?.method === "tools/call" || m?.method === "prompts/get").length;
+    const over = takeQuota(caller, units);
+    if (over) {
+      console.error(`[mcp] ${caller.tenant} throttled: ${over.reason}`);
+      deny(429, `Usage limit: ${over.reason}. Retry in ${over.retryAfter}s, or ask the OpenG2P team for a higher limit.`, {
+        "retry-after": String(over.retryAfter),
+      });
+      return;
+    }
     const server = await buildServer(caller);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {

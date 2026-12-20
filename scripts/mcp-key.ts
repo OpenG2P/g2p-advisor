@@ -4,6 +4,7 @@
  *   npm run mcp:key -- create <tenant> "<label>"   # prints the secret ONCE
  *   npm run mcp:key -- list
  *   npm run mcp:key -- revoke <key-id>
+ *   npm run mcp:key -- limits <key-id> <per-minute> <per-day>   # override defaults (30/min, 1000/day)
  *
  * Only a sha256 hash of each secret is stored, in data/mcp-keys.json
  * (gitignored; override with MCP_KEYS_FILE). The server re-reads the file on
@@ -25,6 +26,7 @@ interface KeyRecord {
   hash: string;
   created: string;
   revoked?: string;
+  limits?: { per_minute?: number; per_day?: number };
 }
 
 async function load(): Promise<KeyRecord[]> {
@@ -59,7 +61,10 @@ async function main(): Promise<void> {
   if (cmd === "list") {
     if (keys.length === 0) return console.log("No keys yet.");
     for (const k of keys)
-      console.log(`${k.id}  ${k.tenant.padEnd(20)} ${k.revoked ? `REVOKED ${k.revoked.slice(0, 10)}` : "active".padEnd(18)} ${k.created.slice(0, 10)}  ${k.label}`);
+      console.log(
+        `${k.id}  ${k.tenant.padEnd(20)} ${k.revoked ? `REVOKED ${k.revoked.slice(0, 10)}` : "active".padEnd(18)} ${k.created.slice(0, 10)}  ` +
+          `${k.limits ? `${k.limits.per_minute ?? "-"}/min ${k.limits.per_day ?? "-"}/day` : "default limits"}  ${k.label}`,
+      );
     return;
   }
 
@@ -72,7 +77,17 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log('Usage:\n  npm run mcp:key -- create <tenant> "<label>"\n  npm run mcp:key -- list\n  npm run mcp:key -- revoke <key-id>');
+  if (cmd === "limits") {
+    const k = keys.find((x) => x.id === a);
+    const [perMinute, perDay] = [Number(b), Number(process.argv[5])];
+    if (!k || !(perMinute > 0) || !(perDay > 0)) throw new Error("Usage: limits <key-id> <per-minute> <per-day>");
+    k.limits = { per_minute: perMinute, per_day: perDay };
+    await save(keys);
+    console.log(`${k.id} (${k.tenant}): ${perMinute}/min, ${perDay}/day. Effective on the next request.`);
+    return;
+  }
+
+  console.log('Usage:\n  npm run mcp:key -- create <tenant> "<label>"\n  npm run mcp:key -- list\n  npm run mcp:key -- revoke <key-id>\n  npm run mcp:key -- limits <key-id> <per-minute> <per-day>');
 }
 
 main().catch((e) => {
