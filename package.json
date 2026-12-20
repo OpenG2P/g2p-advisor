@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "ask": "tsx --conditions=react-server scripts/ask.ts",
     "mcp": "tsx --conditions=react-server scripts/mcp-server.ts",
+    "mcp:key": "tsx scripts/mcp-key.ts",
     "export:gaps": "tsx scripts/export-gaps.ts",
     "persona": "tsx --conditions=react-server scripts/persona.ts",
     "build:embeddings": "tsx --conditions=react-server scripts/build-embeddings.ts",

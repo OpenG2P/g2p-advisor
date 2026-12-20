@@ -75,3 +75,4 @@ content-gaps.md
 # MCP prototype call/gap logs (may hold user queries)
 /data/mcp-*.jsonl
 /data/field-gaps/
+/data/mcp-keys.json

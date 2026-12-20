@@ -33,6 +33,7 @@
  */
 import "dotenv/config";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import matter from "gray-matter";
@@ -49,16 +50,66 @@ const WORKFLOWS_DIR = resolve(WIKI_ROOT, "workflows");
 const CALL_LOG = resolve("data/mcp-calls.jsonl");
 const GAP_LOG = resolve("data/mcp-gaps.jsonl");
 const FEEDBACK_LOG = resolve("data/mcp-feedback.jsonl");
+/** API keys (sha256 hashes only) → tenant. Managed with `npm run mcp:key`. Re-read per request. */
+const KEYS_FILE = resolve(process.env.MCP_KEYS_FILE ?? "data/mcp-keys.json");
 
-const INSTRUCTIONS = `OpenG2P knowledge server — the curated OpenG2P wiki (product docs, all public OpenG2P repositories, website), built for AI tools.
+/**
+ * Access tiers.
+ *   public      no key: wiki search and reading, playbooks, gap reports, feedback,
+ *               and the workflow *catalogue* (names only).
+ *   subscriber  valid key: everything above plus workflow bodies (get_workflow)
+ *               and workflow prompts (slash commands).
+ * A key that is sent but invalid or revoked is rejected (401) rather than
+ * silently downgraded, so a misconfigured client notices.
+ */
+interface Caller {
+  client: string; // user-agent product, e.g. claude-code/2.1.353
+  tenant: string; // "public" or the key's tenant
+  key: string | null; // key id (not the secret)
+}
+
+interface KeyRecord {
+  id: string;
+  tenant: string;
+  label: string;
+  hash: string; // sha256 of the secret
+  created: string;
+  revoked?: string;
+}
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+async function resolveCaller(req: IncomingMessage, client: string): Promise<Caller | "invalid"> {
+  const auth = String(req.headers.authorization ?? "");
+  const secret = (auth.match(/^Bearer\s+(.+)$/i)?.[1] ?? String(req.headers["x-api-key"] ?? "")).trim();
+  if (!secret) return { client, tenant: "public", key: null };
+  let keys: KeyRecord[] = [];
+  try {
+    keys = JSON.parse(await readFile(KEYS_FILE, "utf8")) as KeyRecord[];
+  } catch {
+    return "invalid";
+  }
+  const h = sha256(secret);
+  const k = keys.find((x) => x.hash === h && !x.revoked);
+  return k ? { client, tenant: k.tenant, key: k.id } : "invalid";
+}
+
+const isSubscriber = (c: Caller) => c.key !== null;
+
+const INSTRUCTIONS_BASE = `OpenG2P knowledge server — the curated OpenG2P wiki (product docs, all public OpenG2P repositories, website), built for AI tools.
 
 Use it for ANY question about OpenG2P: what it does, how components fit, deployment, configuration, extension, integration, adoption.
 - Ground OpenG2P claims in these tools, not general knowledge.
 - Start with search_wiki. It returns ranked hits plus the full body of the top hit (top_page) — read that before searching again. Open other hits with get_page.
-- For multi-step OpenG2P work (requirements analysis, building or customising a registry) call list_workflows, then get_workflow, and follow the method it returns.
 - ALWAYS cite with embedded links, by default, in every answer: each hit and page has a ready-made markdown \`cite\` (e.g. [Farmer Registry deployment](https://docs.openg2p.org/...)) — paste it inline next to the claim it supports. Page bodies already have their cross-references rendered as links. Never cite a bare slug or an unlinked page title; mention a slug only if the user asks for traceability.
 - If the wiki does not answer something the user needs, say so plainly and call report_gap.
 - When the user reacts to an answer built from these tools — says it was wrong, incomplete, outdated or helpful — call submit_feedback with their words. It is how the OpenG2P team improves the knowledge base.`;
+
+function instructionsFor(c: Caller): string {
+  return isSubscriber(c)
+    ? `${INSTRUCTIONS_BASE}\n- For multi-step OpenG2P work (requirements analysis, building or customising a registry) call list_workflows, then get_workflow, and follow the method it returns.`
+    : `${INSTRUCTIONS_BASE}\n- Guided workflows (requirements analysis, registry customisation) are available to OpenG2P subscribers. list_workflows shows what exists; using one needs an API key — tell the user if they ask for one.`;
+}
 
 interface Workflow {
   name: string;
@@ -188,7 +239,8 @@ type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
 /** Run one of the advisor's wiki tools and log the call. */
-async function wikiTool(name: string, args: Record<string, unknown>, client: string): Promise<ToolResult> {
+async function wikiTool(name: string, args: Record<string, unknown>, caller: Caller): Promise<ToolResult> {
+  const { client, tenant } = caller;
   const t0 = Date.now();
   const raw = await dispatchTool(name, JSON.stringify(args));
   const out = await withUrls(name, raw);
@@ -196,10 +248,11 @@ async function wikiTool(name: string, args: Record<string, unknown>, client: str
   // Search quality is logged per call: struggle detection (export:gaps) reads
   // top_score / hits to find searches the wiki couldn't serve.
   const quality = out.topScore !== undefined ? ` top=${out.topScore.toFixed(4)} hits=${out.hits}` : "";
-  console.error(`[mcp] ${client} ${name} ${JSON.stringify(args)} → ${out.text.length} chars${quality}, ${ms}ms`);
+  console.error(`[mcp] ${tenant} ${client} ${name} ${JSON.stringify(args)} → ${out.text.length} chars${quality}, ${ms}ms`);
   await appendJsonl(CALL_LOG, {
     ts: new Date().toISOString(),
     client,
+    tenant,
     tool: name,
     args,
     chars: out.text.length,
@@ -209,9 +262,11 @@ async function wikiTool(name: string, args: Record<string, unknown>, client: str
   return text(out.text, raw.startsWith('{"error"'));
 }
 
-async function buildServer(client: string): Promise<McpServer> {
+async function buildServer(caller: Caller): Promise<McpServer> {
+  const { client, tenant } = caller;
+  const subscriber = isSubscriber(caller);
   const workflows = await loadWorkflows();
-  const server = new McpServer({ name: "openg2p-knowledge", version: "0.1.0-prototype" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "openg2p-knowledge", version: "0.1.0-prototype" }, { instructions: instructionsFor(caller) });
 
   server.registerTool(
     "search_wiki",
@@ -225,7 +280,7 @@ async function buildServer(client: string): Promise<McpServer> {
         limit: z.number().int().min(1).max(40).optional().describe("Max hits (default 15)."),
       },
     },
-    async ({ query, limit }) => wikiTool("wiki_search", { query, limit: limit ?? 15 }, client),
+    async ({ query, limit }) => wikiTool("wiki_search", { query, limit: limit ?? 15 }, caller),
   );
 
   server.registerTool(
@@ -235,7 +290,7 @@ async function buildServer(client: string): Promise<McpServer> {
       description: "Full body and frontmatter of one wiki page by slug (e.g. 'entity-registry-platform', 'concept-functional-id').",
       inputSchema: { slug: z.string().describe("Page slug, kebab-case with type prefix.") },
     },
-    async ({ slug }) => wikiTool("wiki_get_page", { slug }, client),
+    async ({ slug }) => wikiTool("wiki_get_page", { slug }, caller),
   );
 
   server.registerTool(
@@ -247,7 +302,7 @@ async function buildServer(client: string): Promise<McpServer> {
         "comparison = how a cluster fits together; source = one per documentation page; playbook; flow.",
       inputSchema: { type: z.enum(["concept", "entity", "source", "comparison", "playbook", "flow"]) },
     },
-    async ({ type }) => wikiTool("wiki_list_by_type", { type }, client),
+    async ({ type }) => wikiTool("wiki_list_by_type", { type }, caller),
   );
 
   server.registerTool(
@@ -264,7 +319,7 @@ async function buildServer(client: string): Promise<McpServer> {
         contextLines: z.number().int().min(0).max(5).optional(),
       },
     },
-    async (args) => wikiTool("wiki_grep", args, client),
+    async (args) => wikiTool("wiki_grep", args, caller),
   );
 
   server.registerTool(
@@ -276,7 +331,7 @@ async function buildServer(client: string): Promise<McpServer> {
         "(paths appear in each page's `sources` frontmatter, e.g. 'gitbook/products/registry/README.md').",
       inputSchema: { path: z.string() },
     },
-    async ({ path }) => wikiTool("wiki_read_raw", { path: path.replace(/^raw\//, "") }, client),
+    async ({ path }) => wikiTool("wiki_read_raw", { path: path.replace(/^raw\//, "") }, caller),
   );
 
   server.registerTool(
@@ -293,7 +348,7 @@ async function buildServer(client: string): Promise<McpServer> {
     },
     async ({ product, phase }) => {
       const page = await getWikiClient().getPlaybook(product);
-      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tool: "get_playbook_phase", args: { product, phase } });
+      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tenant, tool: "get_playbook_phase", args: { product, phase } });
       if (!page) return text(JSON.stringify({ found: false, product }), true);
       return text(await linkify(sliceByPhaseHeader(page.body, phase)));
     },
@@ -306,7 +361,13 @@ async function buildServer(client: string): Promise<McpServer> {
       description: "Step-by-step methods for multi-step OpenG2P work (e.g. requirements analysis, registry customisation). Follow one with get_workflow.",
       inputSchema: {},
     },
-    async () => text(JSON.stringify(workflows.map(({ name, title, summary }) => ({ name, title, summary })))),
+    async () =>
+      text(
+        JSON.stringify({
+          access: subscriber ? "subscriber" : "public — using a workflow needs an OpenG2P API key",
+          workflows: workflows.map(({ name, title, summary }) => ({ name, title, summary, requires_login: !subscriber })),
+        }),
+      ),
   );
 
   server.registerTool(
@@ -317,8 +378,18 @@ async function buildServer(client: string): Promise<McpServer> {
       inputSchema: { name: z.string().describe("Workflow name from list_workflows.") },
     },
     async ({ name }) => {
+      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tenant, tool: "get_workflow", args: { name }, ...(subscriber ? {} : { denied: true }) });
+      if (!subscriber)
+        return text(
+          JSON.stringify({
+            error: "login_required",
+            message:
+              "Workflows are available to OpenG2P subscribers. Connect this MCP server with an API key (Authorization: Bearer <key>). " +
+              "Wiki search and reading stay open without one.",
+          }),
+          true,
+        );
       const w = workflows.find((x) => x.name === name);
-      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tool: "get_workflow", args: { name } });
       return w ? text(w.body) : text(`Unknown workflow '${name}'. Available: ${workflows.map((x) => x.name).join(", ")}`, true);
     },
   );
@@ -338,7 +409,7 @@ async function buildServer(client: string): Promise<McpServer> {
       },
     },
     async (args) => {
-      await appendJsonl(GAP_LOG, { ts: new Date().toISOString(), client, ...args });
+      await appendJsonl(GAP_LOG, { ts: new Date().toISOString(), client, tenant, ...args });
       console.error(`[mcp] ${client} report_gap ${JSON.stringify(args.topic)}`);
       return text(JSON.stringify({ ok: true, recorded: args.topic }));
     },
@@ -361,14 +432,15 @@ async function buildServer(client: string): Promise<McpServer> {
       },
     },
     async (args) => {
-      await appendJsonl(FEEDBACK_LOG, { ts: new Date().toISOString(), client, ...args });
+      await appendJsonl(FEEDBACK_LOG, { ts: new Date().toISOString(), client, tenant, ...args });
       console.error(`[mcp] ${client} submit_feedback ${args.rating}: ${JSON.stringify(args.comment.slice(0, 80))}`);
       return text(JSON.stringify({ ok: true, recorded: args.rating }));
     },
   );
 
   // Each workflow is also a prompt — a slash command in clients that support MCP prompts.
-  for (const w of workflows) {
+  // Subscribers only: public callers don't see them at all.
+  for (const w of subscriber ? workflows : []) {
     server.registerPrompt(
       w.name,
       {
@@ -416,9 +488,17 @@ const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     return;
   }
   const client = String(req.headers["user-agent"] ?? "unknown").split(" ")[0];
+  const caller = await resolveCaller(req, client);
+  if (caller === "invalid") {
+    console.error(`[mcp] rejected ${client}: invalid or revoked API key`);
+    res
+      .writeHead(401, { "content-type": "application/json", "www-authenticate": 'Bearer realm="openg2p-mcp", error="invalid_token"' })
+      .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Invalid or revoked API key. Omit the key for public access." }, id: null }));
+    return;
+  }
   try {
     const body = await readBody(req);
-    const server = await buildServer(client);
+    const server = await buildServer(caller);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();
