@@ -6,10 +6,15 @@
  *
  * Inputs (each optional; missing ones are skipped with a note):
  *   1. Advisor chat/project feedback   Postgres answer_feedback: 👎 or a note, status=open
- *   2. MCP submit_feedback             data/mcp-feedback.jsonl: not_helpful or note
+ *   2. MCP submit_feedback             data/mcp-feedback.jsonl: not_helpful or note,
+ *                                      category "content" (origin user or agent)
  *   3. MCP report_gap                  data/mcp-gaps.jsonl
  *   4. MCP search struggles            data/mcp-calls.jsonl: weak searches and
  *                                      chains of rephrased searches
+ *
+ * Feedback with category "tooling" (wrong citation, broken link, irrelevant
+ * result — problems in the MCP server's own output) is NOT a wiki gap: it is
+ * written to data/mcp-tooling-issues.md for the server's maintainers instead.
  *
  * Output is read by `npm run elicit:triage` in g2p-wiki (alongside the persona
  * gaps), which routes each record to source-fix / synthesis-fix / lesson /
@@ -32,6 +37,7 @@ const OUT = resolve("data/field-gaps/field-gaps.json");
 const MCP_CALLS = resolve("data/mcp-calls.jsonl");
 const MCP_GAPS = resolve("data/mcp-gaps.jsonl");
 const MCP_FEEDBACK = resolve("data/mcp-feedback.jsonl");
+const TOOLING_OUT = resolve("data/mcp-tooling-issues.md");
 
 /** A search whose best hit scores below this was not served by keyword search
  *  at all (fused rank score; ~0.033 = both retrievers agree on #1, ~0.016-0.02
@@ -179,6 +185,9 @@ async function fromAdvisorFeedback(): Promise<{ gaps: GapRecord[]; note: string 
 interface McpFeedback {
   ts: string;
   client: string;
+  tenant?: string;
+  origin?: "user" | "agent"; // absent on entries logged before the field existed → user
+  category?: "content" | "tooling"; // absent → content
   rating: "helpful" | "not_helpful" | "note";
   question: string;
   answer_summary: string;
@@ -190,14 +199,15 @@ interface McpFeedback {
 async function fromMcpFeedback(): Promise<{ gaps: GapRecord[]; note: string }> {
   const rows = await readJsonl<McpFeedback>(MCP_FEEDBACK);
   if (!rows) return { gaps: [], note: "none yet" };
-  const useful = rows.filter((r) => r.rating !== "helpful");
+  const content = rows.filter((r) => (r.category ?? "content") === "content");
+  const useful = content.filter((r) => r.rating !== "helpful");
   const gaps = useful.map((r) =>
     record({
       source: "feedback",
       key: `mcp-${r.ts}-${r.question}`,
       title: r.comment,
       question: r.question,
-      surfaced: `${r.ts.slice(0, 10)}, MCP feedback via ${r.client} (${r.rating === "not_helpful" ? "👎" : "note"})`,
+      surfaced: `${r.ts.slice(0, 10)}, MCP ${r.origin ?? "user"} feedback via ${r.client} (${r.rating === "not_helpful" ? "👎" : "note"})`,
       persona: r.persona ?? null,
       answer: r.answer_summary,
       trace: (r.slugs_used ?? []).map((slug) => ({ slug, score: 0, fetched: true })),
@@ -209,7 +219,34 @@ async function fromMcpFeedback(): Promise<{ gaps: GapRecord[]; note: string }> {
       criticReason: r.comment,
     }),
   );
-  return { gaps, note: `${rows.length} total, ${useful.length} 👎/notes, ${rows.length - useful.length} 👍` };
+  return {
+    gaps,
+    note: `${content.length} content: ${useful.length} 👎/notes, ${content.length - useful.length} 👍 (${rows.length - content.length} tooling, listed separately)`,
+  };
+}
+
+/** Tooling feedback → a checklist for the MCP server's maintainers (not triage). */
+async function writeToolingIssues(dry: boolean): Promise<string> {
+  const rows = ((await readJsonl<McpFeedback>(MCP_FEEDBACK)) ?? []).filter((r) => r.category === "tooling");
+  if (rows.length === 0) return "none";
+  const lines = [
+    "# MCP server — tooling issues",
+    "",
+    `Generated ${new Date().toISOString().slice(0, 16)}Z by \`npm run export:gaps\` from data/mcp-feedback.jsonl (category = tooling).`,
+    "Problems in the server's own output — citations, links, result relevance — not wiki content. Fix in scripts/mcp-server.ts.",
+    "",
+    ...rows
+      .sort((a, b) => b.ts.localeCompare(a.ts))
+      .map(
+        (r) =>
+          `- [ ] **${r.ts.slice(0, 16)}** · ${r.origin ?? "user"} via ${r.client}${r.tenant && r.tenant !== "public" ? ` (${r.tenant})` : ""}\n` +
+          `  - **Issue:** ${scrub(r.comment)}\n` +
+          `  - **Seen in:** ${scrub(r.answer_summary)}${r.slugs_used?.length ? ` — pages: ${r.slugs_used.join(", ")}` : ""}`,
+      ),
+    "",
+  ];
+  if (!dry) await writeFile(TOOLING_OUT, lines.join("\n"), "utf8");
+  return `${rows.length} → ${dry ? "(dry run)" : TOOLING_OUT}`;
 }
 
 // ── 3. MCP report_gap ───────────────────────────────────────────────────────
@@ -347,9 +384,11 @@ async function main(): Promise<void> {
     }
   }
   const gaps = [...merged.values()].sort((a, b) => b.priority - a.priority);
+  const tooling = await writeToolingIssues(dry);
 
   for (const [name, { gaps: g, note }] of Object.entries(parts)) console.error(`  ${name.padEnd(22)} ${String(g.length).padStart(3)} gap(s)  — ${note}`);
   console.error(`  ${"TOTAL (deduplicated)".padEnd(22)} ${String(gaps.length).padStart(3)}`);
+  console.error(`  ${"tooling issues".padEnd(22)}       — ${tooling}`);
 
   if (dry) {
     for (const g of gaps) console.log(`${g.priority.toFixed(2).padStart(6)}  ${g.source.padEnd(19)} ${g.title.slice(0, 110)}`);

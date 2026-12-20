@@ -104,9 +104,10 @@ Use it for ANY question about OpenG2P: what it does, how components fit, deploym
 - If you add anything not from these tools (general concepts, other products, your own reasoning), put it in a separate section headed "Outside the OpenG2P wiki" so the user can tell it apart. Never blend it into wiki-sourced statements.
 - If the tools don't cover the question, say "The OpenG2P wiki doesn't cover this" — do not fill the gap from memory — and call report_gap.
 - Start with search_wiki. It returns ranked hits plus the full body of the top hit (top_page) — read that before searching again. Open other hits with get_page.
-- ALWAYS cite with embedded links, by default, in every answer: each hit and page has a ready-made markdown \`cite\` (e.g. [Farmer Registry deployment](https://docs.openg2p.org/...)) — paste it inline next to the claim it supports. Page bodies already have their cross-references rendered as links. Never cite a bare slug or an unlinked page title; mention a slug only if the user asks for traceability.
+- ALWAYS cite with embedded links, by default, in every answer: each hit and page has a ready-made markdown \`cite\` (e.g. [Farmer Registry deployment](https://docs.openg2p.org/...)) — paste it inline next to the claim it supports. Page bodies already have their cross-references rendered as links. Summary pages (concepts, comparisons) have no public page of their own: their \`cite\` names them as an OpenG2P wiki summary and links their real sources — use it as given, never link a summary as if it were one of its sources. Never cite a bare slug; mention a slug only if the user asks for traceability.
 - If the wiki does not answer something the user needs, say so plainly and call report_gap.
-- When the user reacts to an answer built from these tools — says it was wrong, incomplete, outdated or helpful — call submit_feedback with their words. It is how the OpenG2P team improves the knowledge base.`;
+- When the user reacts to an answer built from these tools — says it was wrong, incomplete, outdated or helpful — call submit_feedback with their words (origin "user"). It is how the OpenG2P team improves the knowledge base.
+- If YOU notice a problem with these tools' output — a wrong or misleading link or citation, a broken or irrelevant result, an outdated or contradictory page — call submit_feedback with origin "agent" (category "tooling" for server/link/citation problems, "content" for wrong or outdated wiki content). Do not discuss it in your answer beyond one short line, e.g. "(Reported a citation issue to the OpenG2P team.)".`;
 
 function instructionsFor(c: Caller): string {
   return isSubscriber(c)
@@ -172,11 +173,30 @@ function publicUrls(meta: Record<string, unknown>, slug: string, type: string): 
   return { url: uniq[0] ?? null, urls: uniq.slice(0, 3) };
 }
 
-/** Markdown citation for a page: [Title](url). Concept/comparison pages have no
- *  single public home, so they link their primary source. */
+/** Short display name for a source URL: repo name, or the doc page's last path segment. */
+function sourceName(u: string): string {
+  const gh = u.match(/^https:\/\/github\.com\/[^/]+\/([^/]+)/);
+  if (gh) return gh[1];
+  const seg = u.replace(/\/+$/, "").split("/").pop() ?? u;
+  return seg.replace(/[-_]/g, " ");
+}
+
+/** Repo root for a GitHub URL (drops pinned blob/<sha>/file paths). */
+const repoRoot = (u: string) => u.match(/^https:\/\/github\.com\/[^/]+\/[^/]+/)?.[0] ?? u;
+
+/**
+ * Markdown citation for a page.
+ *   single-source page (doc, repo, website)  → [Title](url)
+ *   summary page (concept / comparison)      → Title (OpenG2P wiki summary of [a](..), [b](..))
+ * Summary pages have no public page of their own, so they are never linked as
+ * if they were one of their sources.
+ */
 function citeFor(title: string, url: string | null, urls: string[]): string | null {
-  const target = url ?? urls[0] ?? null;
-  return target ? `[${title.replace(/[[\]]/g, "")}](${target})` : null;
+  const t = title.replace(/[[\]]/g, "");
+  if (url) return `[${t}](${url})`;
+  const roots = [...new Set(urls.map(repoRoot))].slice(0, 3);
+  if (roots.length === 0) return `${t} (OpenG2P wiki summary)`;
+  return `${t} (OpenG2P wiki summary of ${roots.map((u) => `[${sourceName(u)}](${u})`).join(", ")})`;
 }
 
 /** Rewrite internal [[slug]] / [[slug|label]] cross-references into public
@@ -194,7 +214,7 @@ async function linkify(text: string): Promise<string> {
       continue;
     }
     const { url, urls } = publicUrls(page.meta, page.slug, String(page.type));
-    map.set(slug, { title: page.title, target: url ?? urls[0] ?? null });
+    map.set(slug, { title: page.title, target: url }); // summary pages (url null) stay plain text
   }
   return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, slug: string, label?: string) => {
     const hit = map.get(slug.trim());
@@ -424,21 +444,29 @@ async function buildServer(caller: Caller): Promise<McpServer> {
     {
       title: "Send feedback on an answer",
       description:
-        "Call when the user reacts to an answer you built from these tools: it was wrong, incomplete, outdated, or helpful. " +
-        "Pass their words as the comment. Generalise anything client-identifying; never include personal data.",
+        "Call when the user reacts to an answer you built from these tools (wrong, incomplete, outdated, helpful) — pass their words as the comment — " +
+        "or when you yourself notice a problem in these tools' output (origin 'agent'). Generalise anything client-identifying; never include personal data.",
       inputSchema: {
-        rating: z.enum(["helpful", "not_helpful", "note"]).describe("helpful = 👍, not_helpful = 👎, note = a correction or suggestion without a verdict."),
+        origin: z
+          .enum(["user", "agent"])
+          .default("user")
+          .describe("user = the user reacted to an answer; agent = you noticed a problem in these tools' output yourself."),
+        category: z
+          .enum(["content", "tooling"])
+          .default("content")
+          .describe("content = the wiki's knowledge is wrong, missing or outdated; tooling = the server's output is (wrong link/citation, broken or irrelevant result)."),
+        rating: z.enum(["helpful", "not_helpful", "note"]).describe("helpful = 👍, not_helpful = 👎, note = a correction or suggestion without a verdict (use note for agent reports)."),
         question: z.string().describe("The question the answer was for (generalised)."),
-        answer_summary: z.string().describe("2-3 sentences: what the answer said."),
-        comment: z.string().describe("What the user said about it, as close to their words as possible."),
+        answer_summary: z.string().describe("2-3 sentences: what the answer said, or (agent) which tool output showed the problem."),
+        comment: z.string().describe("User: their words, as close as possible. Agent: what is wrong and what it should be."),
         slugs_used: z.array(z.string()).optional().describe("Wiki slugs the answer relied on."),
         persona: z.enum(["evaluator", "developer", "implementer", "operator"]).optional().describe("Who the user seems to be, if clear."),
       },
     },
     async (args) => {
       await appendJsonl(FEEDBACK_LOG, { ts: new Date().toISOString(), client, tenant, ...args });
-      console.error(`[mcp] ${client} submit_feedback ${args.rating}: ${JSON.stringify(args.comment.slice(0, 80))}`);
-      return text(JSON.stringify({ ok: true, recorded: args.rating }));
+      console.error(`[mcp] ${tenant} ${client} submit_feedback ${args.origin}/${args.category} ${args.rating}: ${JSON.stringify(args.comment.slice(0, 80))}`);
+      return text(JSON.stringify({ ok: true, recorded: `${args.origin}/${args.category}/${args.rating}` }));
     },
   );
 

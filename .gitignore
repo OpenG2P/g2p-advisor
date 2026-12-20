@@ -76,3 +76,4 @@ content-gaps.md
 /data/mcp-*.jsonl
 /data/field-gaps/
 /data/mcp-keys.json
+/data/mcp-tooling-issues.md
