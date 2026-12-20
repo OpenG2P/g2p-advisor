@@ -10,9 +10,11 @@
  * Usage:
  *   npm run ask "does g2p bridge interact with SPAR and for what?"
  *
- * Requires in .env:
- *   OPENROUTER_API_KEY        (the advisor's API path)
- *   OPENROUTER_MODEL          (optional; e.g. deepseek/deepseek-chat)
+ * Uses the same provider/model settings as the web app's chat mode (printed
+ * on the first line). Requires in .env:
+ *   CHAT_PROVIDER             anthropic | openrouter
+ *   ADVISOR_ANTHROPIC_API_KEY + ADVISOR_ANTHROPIC_MODEL   (when anthropic)
+ *   OPENROUTER_API_KEY + OPENROUTER_MODEL                 (when openrouter)
  *   WIKI_PATH                 (path to the g2p-wiki clone; default ../g2p-wiki)
  */
 

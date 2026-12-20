@@ -12,7 +12,21 @@
  * producers; the wiki elicit engine emits `taxonomy-scan` and consumes all four.
  */
 
-export type GapSource = "feedback" | "query-frequency" | "persona-elicitation" | "taxonomy-scan";
+/**
+ * feedback           a user rated / annotated an answer (advisor chat 👍👎, or MCP submit_feedback)
+ * query-frequency    a question asked a lot
+ * persona-elicitation an AI persona flunked a bank question against the real advisor path
+ * taxonomy-scan      static coverage scan
+ * agent-report       an external AI tool, via the MCP server's report_gap, said the wiki lacked an answer
+ * retrieval-struggle MCP searches the wiki could not serve (weak top score, or a chain of rephrasings)
+ */
+export type GapSource =
+  | "feedback"
+  | "query-frequency"
+  | "persona-elicitation"
+  | "taxonomy-scan"
+  | "agent-report"
+  | "retrieval-struggle";
 
 export type Persona = "evaluator" | "developer" | "implementer" | "operator";
 

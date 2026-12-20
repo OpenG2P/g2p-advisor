@@ -1,0 +1,441 @@
+/**
+ * OpenG2P knowledge MCP server — PROTOTYPE.
+ *
+ * Exposes the g2p-wiki to any MCP-capable AI tool (Claude Code, Claude Desktop,
+ * ChatGPT, Cursor, VS Code/Copilot, ...) over Streamable HTTP. Read-only. The
+ * wiki tools are the advisor's own (dispatchTool), so results are identical to
+ * the advisor's chat mode: same hybrid search, same top_page auto-fetch.
+ *
+ *   npm run mcp                      # http://localhost:3333/mcp
+ *   MCP_PORT=4000 npm run mcp
+ *
+ * Register in Claude Code:
+ *   claude mcp add --transport http openg2p http://localhost:3333/mcp -s user
+ *
+ * Exposes:
+ *   tools     search_wiki, get_page, list_pages, grep_wiki, read_source,
+ *             get_playbook_phase, list_workflows, get_workflow, report_gap,
+ *             submit_feedback
+ *   prompts   one per workflow in g2p-wiki/workflows/ (slash commands where
+ *             the client supports MCP prompts)
+ *   server instructions — how to use OpenG2P knowledge
+ *
+ * Stateless: a fresh McpServer + transport per request, so it scales
+ * horizontally and needs no session store. Every tool call is logged to
+ * stderr and to data/mcp-calls.jsonl (what people ask = our gap signal);
+ * report_gap appends to data/mcp-gaps.jsonl, submit_feedback to
+ * data/mcp-feedback.jsonl. `npm run export:gaps` turns all of these (plus chat
+ * feedback from Postgres and detected search struggles) into GapRecords for
+ * the wiki's `elicit triage`.
+ *
+ * Every search hit and page carries a public `url` (docs.openg2p.org page,
+ * GitHub repo, openg2p.org page) so client-facing output can link to sources.
+ */
+import "dotenv/config";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import matter from "gray-matter";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { dispatchTool } from "../src/lib/llm/tools";
+import { getWikiClient } from "../src/lib/wiki/client";
+import { sliceByPhaseHeader } from "../src/lib/wiki/playbook";
+
+const PORT = Number(process.env.MCP_PORT ?? 3333);
+const WIKI_ROOT = resolve(process.env.WIKI_PATH ?? "../g2p-wiki");
+const WORKFLOWS_DIR = resolve(WIKI_ROOT, "workflows");
+const CALL_LOG = resolve("data/mcp-calls.jsonl");
+const GAP_LOG = resolve("data/mcp-gaps.jsonl");
+const FEEDBACK_LOG = resolve("data/mcp-feedback.jsonl");
+
+const INSTRUCTIONS = `OpenG2P knowledge server — the curated OpenG2P wiki (product docs, all public OpenG2P repositories, website), built for AI tools.
+
+Use it for ANY question about OpenG2P: what it does, how components fit, deployment, configuration, extension, integration, adoption.
+- Ground OpenG2P claims in these tools, not general knowledge.
+- Start with search_wiki. It returns ranked hits plus the full body of the top hit (top_page) — read that before searching again. Open other hits with get_page.
+- For multi-step OpenG2P work (requirements analysis, building or customising a registry) call list_workflows, then get_workflow, and follow the method it returns.
+- ALWAYS cite with embedded links, by default, in every answer: each hit and page has a ready-made markdown \`cite\` (e.g. [Farmer Registry deployment](https://docs.openg2p.org/...)) — paste it inline next to the claim it supports. Page bodies already have their cross-references rendered as links. Never cite a bare slug or an unlinked page title; mention a slug only if the user asks for traceability.
+- If the wiki does not answer something the user needs, say so plainly and call report_gap.
+- When the user reacts to an answer built from these tools — says it was wrong, incomplete, outdated or helpful — call submit_feedback with their words. It is how the OpenG2P team improves the knowledge base.`;
+
+interface Workflow {
+  name: string;
+  title: string;
+  summary: string;
+  body: string;
+}
+
+async function loadWorkflows(): Promise<Workflow[]> {
+  let files: string[] = [];
+  try {
+    files = (await readdir(WORKFLOWS_DIR)).filter((f) => f.endsWith(".md")).sort();
+  } catch {
+    return [];
+  }
+  const out: Workflow[] = [];
+  for (const f of files) {
+    const parsed = matter(await readFile(resolve(WORKFLOWS_DIR, f), "utf8"));
+    const fm = parsed.data as Record<string, string>;
+    out.push({
+      name: fm.name ?? f.replace(/\.md$/, ""),
+      title: fm.title ?? f,
+      summary: fm.summary ?? "",
+      body: parsed.content.trim(),
+    });
+  }
+  return out;
+}
+
+async function appendJsonl(path: string, rec: unknown): Promise<void> {
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await appendFile(path, `${JSON.stringify(rec)}\n`, "utf8");
+  } catch {
+    // Logging must never break a tool call.
+  }
+}
+
+/** Public, human-openable URL(s) for a wiki page, by page type. */
+function publicUrls(meta: Record<string, unknown>, slug: string, type: string): { url: string | null; urls: string[] } {
+  const raw = Array.isArray(meta.source_urls) ? (meta.source_urls as unknown[]) : [];
+  const sources = Array.isArray(meta.sources) ? (meta.sources as unknown[]).map(String) : [];
+  const urls = raw.filter((u): u is string => typeof u === "string" && u.startsWith("http"));
+  // Website pages have no source_urls; rebuild from the raw path (sites/<page>.md).
+  for (const src of sources) {
+    const m = src.match(/^(?:raw\/)?sites\/(.+)\.md$/);
+    if (m) urls.push(m[1] === "index" ? "https://www.openg2p.org" : `https://www.openg2p.org/${m[1]}`);
+  }
+  if (type === "entity") {
+    // The repo itself is the canonical public home of an entity page.
+    const repo = urls.map((u) => u.match(/^https:\/\/github\.com\/[^/]+\/[^/]+/)?.[0]).find(Boolean);
+    const fallback = `https://github.com/OpenG2P/${slug.replace(/^entity-/, "")}`;
+    return { url: repo ?? fallback, urls: [repo ?? fallback] };
+  }
+  const uniq = [...new Set(urls)];
+  if (type === "concept" || type === "comparison") return { url: null, urls: uniq.slice(0, 5) };
+  return { url: uniq[0] ?? null, urls: uniq.slice(0, 3) };
+}
+
+/** Markdown citation for a page: [Title](url). Concept/comparison pages have no
+ *  single public home, so they link their primary source. */
+function citeFor(title: string, url: string | null, urls: string[]): string | null {
+  const target = url ?? urls[0] ?? null;
+  return target ? `[${title.replace(/[[\]]/g, "")}](${target})` : null;
+}
+
+/** Rewrite internal [[slug]] / [[slug|label]] cross-references into public
+ *  markdown links, so text the client quotes is already clickable. Links with
+ *  no public URL fall back to plain text (never a dangling [[slug]]). */
+async function linkify(text: string): Promise<string> {
+  const wiki = getWikiClient();
+  const refs = [...new Set([...text.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g)].map((m) => m[1].trim()))];
+  if (refs.length === 0) return text;
+  const map = new Map<string, { title: string; target: string | null }>();
+  for (const slug of refs) {
+    const page = await wiki.getPage(slug);
+    if (!page) {
+      map.set(slug, { title: slug, target: null });
+      continue;
+    }
+    const { url, urls } = publicUrls(page.meta, page.slug, String(page.type));
+    map.set(slug, { title: page.title, target: url ?? urls[0] ?? null });
+  }
+  return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, slug: string, label?: string) => {
+    const hit = map.get(slug.trim());
+    const shown = (label ?? hit?.title ?? slug).trim();
+    return hit?.target ? `[${shown}](${hit.target})` : shown;
+  });
+}
+
+/** Add `url` (and `urls` for multi-source pages) to search hits / pages. */
+async function withUrls(name: string, result: string): Promise<{ text: string; topScore?: number; hits?: number; topSlug?: string }> {
+  if (name !== "wiki_search" && name !== "wiki_get_page") return { text: result };
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(result);
+  } catch {
+    return { text: result };
+  }
+  const wiki = getWikiClient();
+  const enrich = async (o: Record<string, unknown> | undefined): Promise<void> => {
+    if (!o || typeof o.slug !== "string") return;
+    const page = await wiki.getPage(o.slug);
+    if (!page) return;
+    const { url, urls } = publicUrls(page.meta, page.slug, String(page.type));
+    o.url = url;
+    if (urls.length > 1 || url === null) o.urls = urls;
+    o.cite = citeFor(page.title, url, urls);
+    for (const k of ["body", "excerpt"] as const) if (typeof o[k] === "string") o[k] = await linkify(o[k] as string);
+  };
+  if (name === "wiki_get_page") {
+    await enrich(parsed);
+    return { text: JSON.stringify(parsed) };
+  }
+  const hits = Array.isArray(parsed.hits) ? (parsed.hits as Record<string, unknown>[]) : [];
+  for (const h of hits) await enrich(h);
+  await enrich(parsed.top_page as Record<string, unknown> | undefined);
+  return {
+    text: JSON.stringify(parsed),
+    topScore: typeof hits[0]?.score === "number" ? (hits[0].score as number) : 0,
+    hits: hits.length,
+    topSlug: typeof hits[0]?.slug === "string" ? (hits[0].slug as string) : undefined,
+  };
+}
+
+type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
+const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
+
+/** Run one of the advisor's wiki tools and log the call. */
+async function wikiTool(name: string, args: Record<string, unknown>, client: string): Promise<ToolResult> {
+  const t0 = Date.now();
+  const raw = await dispatchTool(name, JSON.stringify(args));
+  const out = await withUrls(name, raw);
+  const ms = Date.now() - t0;
+  // Search quality is logged per call: struggle detection (export:gaps) reads
+  // top_score / hits to find searches the wiki couldn't serve.
+  const quality = out.topScore !== undefined ? ` top=${out.topScore.toFixed(4)} hits=${out.hits}` : "";
+  console.error(`[mcp] ${client} ${name} ${JSON.stringify(args)} → ${out.text.length} chars${quality}, ${ms}ms`);
+  await appendJsonl(CALL_LOG, {
+    ts: new Date().toISOString(),
+    client,
+    tool: name,
+    args,
+    chars: out.text.length,
+    ms,
+    ...(out.topScore !== undefined ? { top_score: out.topScore, hits: out.hits, top_slug: out.topSlug } : {}),
+  });
+  return text(out.text, raw.startsWith('{"error"'));
+}
+
+async function buildServer(client: string): Promise<McpServer> {
+  const workflows = await loadWorkflows();
+  const server = new McpServer({ name: "openg2p-knowledge", version: "0.1.0-prototype" }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    "search_wiki",
+    {
+      title: "Search the OpenG2P wiki",
+      description:
+        "Hybrid keyword + semantic search over every OpenG2P wiki page (concepts, entities/repos, doc sources, comparisons, playbooks). " +
+        "Returns ranked hits (slug, title, type, excerpt) AND top_page: the full body of the #1 hit — read it before searching again.",
+      inputSchema: {
+        query: z.string().describe("Natural-language question or keywords."),
+        limit: z.number().int().min(1).max(40).optional().describe("Max hits (default 15)."),
+      },
+    },
+    async ({ query, limit }) => wikiTool("wiki_search", { query, limit: limit ?? 15 }, client),
+  );
+
+  server.registerTool(
+    "get_page",
+    {
+      title: "Read a wiki page",
+      description: "Full body and frontmatter of one wiki page by slug (e.g. 'entity-registry-platform', 'concept-functional-id').",
+      inputSchema: { slug: z.string().describe("Page slug, kebab-case with type prefix.") },
+    },
+    async ({ slug }) => wikiTool("wiki_get_page", { slug }, client),
+  );
+
+  server.registerTool(
+    "list_pages",
+    {
+      title: "List wiki pages of one type",
+      description:
+        "Slug + title of every page of a type. entity = one per OpenG2P repo/service; concept = cross-cutting ideas; " +
+        "comparison = how a cluster fits together; source = one per documentation page; playbook; flow.",
+      inputSchema: { type: z.enum(["concept", "entity", "source", "comparison", "playbook", "flow"]) },
+    },
+    async ({ type }) => wikiTool("wiki_list_by_type", { type }, client),
+  );
+
+  server.registerTool(
+    "grep_wiki",
+    {
+      title: "Regex search across wiki and raw sources",
+      description:
+        "Exact/regex match across wiki pages and the raw ingested sources (docs, repo files). Use for identifiers, config keys, " +
+        "error strings — things semantic search may miss. pathPrefix narrows the scan, e.g. 'raw/gitbook' or 'wiki/entities'.",
+      inputSchema: {
+        pattern: z.string().describe("JavaScript regex, case-insensitive."),
+        pathPrefix: z.string().optional(),
+        maxHits: z.number().int().min(1).max(200).optional(),
+        contextLines: z.number().int().min(0).max(5).optional(),
+      },
+    },
+    async (args) => wikiTool("wiki_grep", args, client),
+  );
+
+  server.registerTool(
+    "read_source",
+    {
+      title: "Read a raw source file",
+      description:
+        "Read an ingested source file under raw/ by relative path — the original doc page or repo file behind a wiki page " +
+        "(paths appear in each page's `sources` frontmatter, e.g. 'gitbook/products/registry/README.md').",
+      inputSchema: { path: z.string() },
+    },
+    async ({ path }) => wikiTool("wiki_read_raw", { path: path.replace(/^raw\//, "") }, client),
+  );
+
+  server.registerTool(
+    "get_playbook_phase",
+    {
+      title: "Get one phase of an implementation playbook",
+      description:
+        "The phased implementation playbook for a product (currently 'registry'): phase 1 Requirements Analysis (discovery items to answer), " +
+        "2 Build, 3 Sandbox, 4 Pilot, 5 Full Rollout.",
+      inputSchema: {
+        product: z.string().default("registry"),
+        phase: z.number().int().min(1).max(5),
+      },
+    },
+    async ({ product, phase }) => {
+      const page = await getWikiClient().getPlaybook(product);
+      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tool: "get_playbook_phase", args: { product, phase } });
+      if (!page) return text(JSON.stringify({ found: false, product }), true);
+      return text(await linkify(sliceByPhaseHeader(page.body, phase)));
+    },
+  );
+
+  server.registerTool(
+    "list_workflows",
+    {
+      title: "List OpenG2P workflows",
+      description: "Step-by-step methods for multi-step OpenG2P work (e.g. requirements analysis, registry customisation). Follow one with get_workflow.",
+      inputSchema: {},
+    },
+    async () => text(JSON.stringify(workflows.map(({ name, title, summary }) => ({ name, title, summary })))),
+  );
+
+  server.registerTool(
+    "get_workflow",
+    {
+      title: "Get an OpenG2P workflow",
+      description: "The full method, output template and rules for one workflow. Follow it step by step.",
+      inputSchema: { name: z.string().describe("Workflow name from list_workflows.") },
+    },
+    async ({ name }) => {
+      const w = workflows.find((x) => x.name === name);
+      await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tool: "get_workflow", args: { name } });
+      return w ? text(w.body) : text(`Unknown workflow '${name}'. Available: ${workflows.map((x) => x.name).join(", ")}`, true);
+    },
+  );
+
+  server.registerTool(
+    "report_gap",
+    {
+      title: "Report missing OpenG2P knowledge",
+      description:
+        "Call when the wiki does not answer something the user needs. Feeds the OpenG2P team's documentation backlog. " +
+        "Never include personal data or client-identifying details.",
+      inputSchema: {
+        topic: z.string().describe("Short topic, e.g. 'offline enrolment sync limits'."),
+        user_question: z.string().describe("What the user was trying to find out (generalised)."),
+        what_wiki_says: z.string().describe("What the wiki did say, or 'nothing'."),
+        what_would_help: z.string().describe("The page/section that would have answered it."),
+      },
+    },
+    async (args) => {
+      await appendJsonl(GAP_LOG, { ts: new Date().toISOString(), client, ...args });
+      console.error(`[mcp] ${client} report_gap ${JSON.stringify(args.topic)}`);
+      return text(JSON.stringify({ ok: true, recorded: args.topic }));
+    },
+  );
+
+  server.registerTool(
+    "submit_feedback",
+    {
+      title: "Send feedback on an answer",
+      description:
+        "Call when the user reacts to an answer you built from these tools: it was wrong, incomplete, outdated, or helpful. " +
+        "Pass their words as the comment. Generalise anything client-identifying; never include personal data.",
+      inputSchema: {
+        rating: z.enum(["helpful", "not_helpful", "note"]).describe("helpful = 👍, not_helpful = 👎, note = a correction or suggestion without a verdict."),
+        question: z.string().describe("The question the answer was for (generalised)."),
+        answer_summary: z.string().describe("2-3 sentences: what the answer said."),
+        comment: z.string().describe("What the user said about it, as close to their words as possible."),
+        slugs_used: z.array(z.string()).optional().describe("Wiki slugs the answer relied on."),
+        persona: z.enum(["evaluator", "developer", "implementer", "operator"]).optional().describe("Who the user seems to be, if clear."),
+      },
+    },
+    async (args) => {
+      await appendJsonl(FEEDBACK_LOG, { ts: new Date().toISOString(), client, ...args });
+      console.error(`[mcp] ${client} submit_feedback ${args.rating}: ${JSON.stringify(args.comment.slice(0, 80))}`);
+      return text(JSON.stringify({ ok: true, recorded: args.rating }));
+    },
+  );
+
+  // Each workflow is also a prompt — a slash command in clients that support MCP prompts.
+  for (const w of workflows) {
+    server.registerPrompt(
+      w.name,
+      {
+        title: w.title,
+        description: w.summary,
+        argsSchema: { input: z.string().optional().describe("Document path, repo path, or what to work on.") },
+      },
+      ({ input }) => ({
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `${w.body}\n\n---\nApply this workflow${input ? ` to: ${input}` : ". Ask me what to work on if it is not clear."}`,
+            },
+          },
+        ],
+      }),
+    );
+  }
+
+  return server;
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  return raw ? JSON.parse(raw) : undefined;
+}
+
+const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+  const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  if (url.pathname === "/health") {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (url.pathname !== "/mcp") {
+    res.writeHead(404).end("Not found. MCP endpoint is /mcp");
+    return;
+  }
+  if (req.method !== "POST") {
+    // Stateless server: no server-initiated streams (GET) or sessions (DELETE).
+    res.writeHead(405, { allow: "POST" }).end("Method not allowed");
+    return;
+  }
+  const client = String(req.headers["user-agent"] ?? "unknown").split(" ")[0];
+  try {
+    const body = await readBody(req);
+    const server = await buildServer(client);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+  } catch (e) {
+    console.error(`[mcp] request failed: ${(e as Error).message}`);
+    if (!res.headersSent) {
+      res.writeHead(500, { "content-type": "application/json" }).end(
+        JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null }),
+      );
+    }
+  }
+});
+
+http.listen(PORT, "127.0.0.1", () => {
+  console.error(`[mcp] OpenG2P knowledge server (prototype) on http://localhost:${PORT}/mcp  wiki=${WIKI_ROOT}`);
+});
