@@ -1,0 +1,29 @@
+{{- if and .Values.istio.enabled .Values.istio.virtualservice.enabled }}
+{{- $hostname := default (include "mcp.hostname" .) (tpl .Values.istio.virtualservice.host .) }}
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: {{ include "mcp.fullname" . }}
+  labels: {{- include "mcp.labels" . | nindent 4 }}
+spec:
+  hosts:
+    - {{ $hostname | quote }}
+  gateways:
+    - {{ default (include "mcp.fullname" .) .Values.istio.virtualservice.gateway }}
+  http:
+    - headers:
+        request:
+          set:
+            x-forwarded-host: {{ $hostname | quote }}
+            x-forwarded-proto: https
+      match:
+        - uri:
+            prefix: {{ .Values.istio.virtualservice.prefix }}
+      route:
+        - destination:
+            host: {{ include "mcp.fullname" . }}
+            port:
+              number: {{ .Values.service.port }}
+      # Workflows (e.g. requirements analysis) make long tool calls.
+      timeout: 300s
+{{- end }}

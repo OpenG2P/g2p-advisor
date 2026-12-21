@@ -38,6 +38,7 @@ import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import matter from "gray-matter";
 import { z } from "zod";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { dispatchTool } from "../src/lib/llm/tools";
@@ -47,11 +48,42 @@ import { sliceByPhaseHeader } from "../src/lib/wiki/playbook";
 const PORT = Number(process.env.MCP_PORT ?? 3333);
 const WIKI_ROOT = resolve(process.env.WIKI_PATH ?? "../g2p-wiki");
 const WORKFLOWS_DIR = resolve(WIKI_ROOT, "workflows");
-const CALL_LOG = resolve("data/mcp-calls.jsonl");
-const GAP_LOG = resolve("data/mcp-gaps.jsonl");
-const FEEDBACK_LOG = resolve("data/mcp-feedback.jsonl");
-/** API keys (sha256 hashes only) → tenant. Managed with `npm run mcp:key`. Re-read per request. */
-const KEYS_FILE = resolve(process.env.MCP_KEYS_FILE ?? "data/mcp-keys.json");
+const HOST = process.env.MCP_HOST ?? "127.0.0.1"; // 0.0.0.0 in a container
+/** Where call/gap/feedback logs go (a persistent volume in Kubernetes). */
+const DATA_DIR = resolve(process.env.MCP_DATA_DIR ?? "data");
+const CALL_LOG = resolve(DATA_DIR, "mcp-calls.jsonl");
+const GAP_LOG = resolve(DATA_DIR, "mcp-gaps.jsonl");
+const FEEDBACK_LOG = resolve(DATA_DIR, "mcp-feedback.jsonl");
+/** API keys (sha256 hashes only) → tenant. Managed with `npm run mcp:key`. Re-read per request.
+ *  Disable with MCP_API_KEYS=0 (Keycloak-only). */
+const KEYS_FILE = resolve(process.env.MCP_KEYS_FILE ?? resolve(DATA_DIR, "mcp-keys.json"));
+const API_KEYS_ENABLED = process.env.MCP_API_KEYS !== "0";
+
+/**
+ * Keycloak (OIDC) login. When KEYCLOAK_ISSUER is set, a Bearer token that is a
+ * JWT is verified against the realm's signing keys:
+ *   - signature (JWKS; fetched from KEYCLOAK_JWKS_URL, e.g. the in-cluster
+ *     service, else <issuer>/protocol/openid-connect/certs), expiry, issuer
+ *   - audience must include KEYCLOAK_AUDIENCE (an audience mapper on the client)
+ *   - the user must hold KEYCLOAK_REQUIRED_ROLE as a role of KEYCLOAK_ROLE_CLIENT
+ *     (resource_access) or as a realm role
+ *   - tenant = claim KEYCLOAK_TENANT_CLAIM (a user attribute mapped into the
+ *     token), falling back to the user's email domain
+ * MCP clients discover Keycloak through /.well-known/oauth-protected-resource
+ * (RFC 9728), so OAuth-capable tools (Claude, Claude Code, …) can run a
+ * browser login instead of pasting a key.
+ */
+const KC = {
+  issuer: (process.env.KEYCLOAK_ISSUER ?? "").replace(/\/+$/, ""),
+  jwksUrl: process.env.KEYCLOAK_JWKS_URL ?? "",
+  audience: process.env.KEYCLOAK_AUDIENCE ?? "openg2p-mcp",
+  roleClient: process.env.KEYCLOAK_ROLE_CLIENT ?? "openg2p-mcp",
+  requiredRole: process.env.KEYCLOAK_REQUIRED_ROLE ?? "partner",
+  tenantClaim: process.env.KEYCLOAK_TENANT_CLAIM ?? "tenant",
+};
+/** Public URL of this server's MCP endpoint (for discovery metadata). */
+const PUBLIC_URL = (process.env.MCP_PUBLIC_URL ?? `http://localhost:${PORT}/mcp`).replace(/\/+$/, "");
+const jwks = KC.issuer ? createRemoteJWKSet(new URL(KC.jwksUrl || `${KC.issuer}/protocol/openid-connect/certs`)) : null;
 
 /**
  * Access: LOGIN-ONLY by default — every request needs a valid partner API key
@@ -119,10 +151,44 @@ function takeQuota(c: Caller, units: number): { retryAfter: number; reason: stri
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-async function resolveCaller(req: IncomingMessage, client: string): Promise<Caller | "invalid"> {
+/** Per-tenant limit overrides for Keycloak users, e.g. {"agri-dept":{"per_minute":60,"per_day":5000}}. */
+const TENANT_LIMITS = (() => {
+  try {
+    return JSON.parse(process.env.MCP_TENANT_LIMITS ?? "{}") as Record<string, KeyRecord["limits"]>;
+  } catch {
+    console.error("[mcp] MCP_TENANT_LIMITS is not valid JSON — ignored");
+    return {};
+  }
+})();
+
+function rolesOf(p: JWTPayload): string[] {
+  const ra = (p.resource_access as Record<string, { roles?: string[] }> | undefined)?.[KC.roleClient]?.roles ?? [];
+  const realm = (p.realm_access as { roles?: string[] } | undefined)?.roles ?? [];
+  return [...ra, ...realm];
+}
+
+async function callerFromJwt(token: string, client: string): Promise<Caller | "invalid" | "forbidden"> {
+  try {
+    const { payload } = await jwtVerify(token, jwks!, { issuer: KC.issuer, audience: KC.audience });
+    if (!rolesOf(payload).includes(KC.requiredRole)) return "forbidden";
+    const email = typeof payload.email === "string" ? payload.email : "";
+    const tenant = String(payload[KC.tenantClaim] ?? (email.split("@")[1] || payload.azp || "unknown")).toLowerCase();
+    // key = the Keycloak user (sub), so usage limits and logs are per person.
+    return { client, tenant, key: `kc:${payload.sub ?? "?"}`, limits: TENANT_LIMITS[tenant] };
+  } catch (e) {
+    console.error(`[mcp] token rejected: ${(e as Error).message}`);
+    return "invalid";
+  }
+}
+
+const looksLikeJwt = (t: string) => /^[\w-]+\.[\w-]+\.[\w-]+$/.test(t);
+
+async function resolveCaller(req: IncomingMessage, client: string): Promise<Caller | "invalid" | "forbidden"> {
   const auth = String(req.headers.authorization ?? "");
   const secret = (auth.match(/^Bearer\s+(.+)$/i)?.[1] ?? String(req.headers["x-api-key"] ?? "")).trim();
   if (!secret) return { client, tenant: "public", key: null };
+  if (jwks && looksLikeJwt(secret)) return callerFromJwt(secret, client);
+  if (!API_KEYS_ENABLED) return "invalid";
   let keys: KeyRecord[] = [];
   try {
     keys = JSON.parse(await readFile(KEYS_FILE, "utf8")) as KeyRecord[];
@@ -552,6 +618,23 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
 
 const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+  if (url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === "/.well-known/oauth-protected-resource/mcp") {
+    // RFC 9728: tells MCP clients which authorization server (Keycloak) issues tokens for us.
+    if (!KC.issuer) {
+      res.writeHead(404).end("No OAuth authorization server configured (API keys only).");
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        resource: PUBLIC_URL,
+        authorization_servers: [KC.issuer],
+        bearer_methods_supported: ["header"],
+        scopes_supported: ["openid", "email", "profile"],
+        resource_name: "OpenG2P knowledge server",
+      }),
+    );
+    return;
+  }
   if (url.pathname === "/health") {
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
     return;
@@ -567,21 +650,31 @@ const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   }
   const client = String(req.headers["user-agent"] ?? "unknown").split(" ")[0];
   const caller = await resolveCaller(req, client);
+  const resourceMetadata = `${new URL(PUBLIC_URL).origin}/.well-known/oauth-protected-resource`;
+  const challenge = (extra = "") =>
+    `Bearer realm="openg2p-mcp"${KC.issuer ? `, resource_metadata="${resourceMetadata}"` : ""}${extra}`;
   const deny = (status: number, message: string, headers: Record<string, string> = {}) =>
     res
       .writeHead(status, { "content-type": "application/json", ...headers })
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message }, id: null }));
   if (caller === "invalid") {
     console.error(`[mcp] rejected ${client}: invalid or revoked API key`);
-    deny(401, "Invalid or revoked API key. Ask the OpenG2P team for a partner key.", {
-      "www-authenticate": 'Bearer realm="openg2p-mcp", error="invalid_token"',
+    deny(401, "Invalid, expired or revoked credentials. Sign in again, or ask the OpenG2P team for access.", {
+      "www-authenticate": challenge(', error="invalid_token"'),
+    });
+    return;
+  }
+  if (caller === "forbidden") {
+    console.error(`[mcp] rejected ${client}: signed in but lacks role "${KC.requiredRole}"`);
+    deny(403, "Your account is not enabled for the OpenG2P knowledge server. Ask the OpenG2P team to grant partner access.", {
+      "www-authenticate": challenge(', error="insufficient_scope"'),
     });
     return;
   }
   if (caller.key === null && !PUBLIC_ACCESS) {
     console.error(`[mcp] rejected ${client}: no API key (server is login-only)`);
-    deny(401, "The OpenG2P knowledge server is for OpenG2P partners. Connect with your partner API key (Authorization: Bearer <key>).", {
-      "www-authenticate": 'Bearer realm="openg2p-mcp"',
+    deny(401, "The OpenG2P knowledge server is for OpenG2P partners. Sign in with your partner account, or connect with a partner API key.", {
+      "www-authenticate": challenge(),
     });
     return;
   }
@@ -616,6 +709,9 @@ const http = createServer(async (req: IncomingMessage, res: ServerResponse) => {
   }
 });
 
-http.listen(PORT, "127.0.0.1", () => {
-  console.error(`[mcp] OpenG2P knowledge server (prototype) on http://localhost:${PORT}/mcp  wiki=${WIKI_ROOT}`);
+http.listen(PORT, HOST, () => {
+  console.error(
+    `[mcp] OpenG2P knowledge server on http://${HOST}:${PORT}/mcp  wiki=${WIKI_ROOT}  data=${DATA_DIR}  ` +
+      `auth=${[KC.issuer && `keycloak(${KC.issuer})`, API_KEYS_ENABLED && "api-keys", PUBLIC_ACCESS && "public"].filter(Boolean).join("+") || "none"}`,
+  );
 });

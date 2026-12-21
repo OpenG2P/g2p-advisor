@@ -1,0 +1,32 @@
+{{- if and .Values.istio.enabled .Values.istio.gateway.enabled }}
+{{- $hostname := default (include "mcp.hostname" .) (tpl .Values.istio.gateway.host .) }}
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: {{ include "mcp.fullname" . }}
+  labels: {{- include "mcp.labels" . | nindent 4 }}
+spec:
+  selector: {{- toYaml .Values.istio.gateway.ingressController | nindent 4 }}
+  servers:
+  {{- if .Values.istio.gateway.httpEnabled }}
+    - port:
+        name: http2
+        number: 8080
+        protocol: HTTP2
+      hosts:
+        - {{ $hostname | quote }}
+      {{- if .Values.istio.gateway.httpTlsRedirect }}
+      tls:
+        httpsRedirect: true
+      {{- end }}
+  {{- end }}
+  {{- if .Values.istio.gateway.httpsEnabled }}
+    - port:
+        name: https
+        number: 8443
+        protocol: HTTPS
+      hosts:
+        - {{ $hostname | quote }}
+      tls: {{- toYaml (omit .Values.istio.gateway.tls "enabled") | nindent 8 }}
+  {{- end }}
+{{- end }}

@@ -20,6 +20,10 @@ import { pipeline, env } from "@xenova/transformers";
 // Cache downloaded models inside node_modules (default) and never hit a remote
 // host at query time once cached.
 env.allowLocalModels = true;
+// In containers the model is baked into the image at build time:
+// TRANSFORMERS_CACHE points at it and TRANSFORMERS_OFFLINE=1 forbids downloads.
+if (process.env.TRANSFORMERS_CACHE) env.cacheDir = process.env.TRANSFORMERS_CACHE;
+if (process.env.TRANSFORMERS_OFFLINE === "1") env.allowRemoteModels = false;
 
 export const EMBED_MODEL = "Xenova/bge-small-en-v1.5";
 export const EMBED_DIM = 384;

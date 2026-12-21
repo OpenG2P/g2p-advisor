@@ -1,0 +1,15 @@
+OpenG2P MCP server installed.
+
+  Endpoint:  https://{{ include "mcp.hostname" . }}/mcp
+  Wiki:      {{ .Values.wiki.image.repository }}:{{ .Values.wiki.image.tag }}{{ if .Values.wiki.autoRefresh.enabled }} (auto-refresh "{{ .Values.wiki.autoRefresh.schedule }}"){{ end }}
+  Access:    {{ if .Values.auth.keycloak.enabled }}Keycloak realm "{{ .Values.auth.keycloak.realm }}" ({{ include "mcp.keycloakIssuer" . }}){{ end }}{{ if .Values.auth.apiKeys.enabled }} + API keys{{ end }}{{ if .Values.auth.publicAccess }} + PUBLIC{{ end }}
+
+Give a partner access:
+  1. In Keycloak, realm "{{ .Values.auth.keycloak.realm }}": create the user, set attribute
+     "tenant" (their organisation, e.g. agri-dept), and assign client role
+     {{ .Values.auth.keycloak.clientId }} → {{ .Values.auth.keycloak.requiredRole }}.
+  2. They add https://{{ include "mcp.hostname" . }}/mcp in their AI tool (OAuth client id
+     "{{ .Values.auth.keycloak.clientId }}") and sign in when the browser opens.
+
+Check:  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "mcp.fullname" . }}
+Refresh the wiki now:  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "mcp.fullname" . }}

@@ -1,0 +1,64 @@
+questions:
+- variable: hostname
+  label: MCP server hostname
+  description: Public hostname partners' AI tools connect to (https://<hostname>/mcp).
+  type: string
+  group: General
+
+- variable: global.keycloakBaseUrl
+  label: Keycloak base URL
+  description: External Keycloak URL, e.g. https://keycloak.example.org (tokens are issued for <base>/realms/<realm>).
+  type: string
+  group: Access
+
+- variable: auth.keycloak.realm
+  label: Partner realm
+  description: Keycloak realm holding partner accounts (created by keycloak-init if missing).
+  type: string
+  default: openg2p-partners
+  group: Access
+
+- variable: auth.apiKeys.enabled
+  label: Allow static API keys
+  description: For scripts or tools that cannot do OAuth. Keys are managed with scripts/mcp-key.ts inside the pod.
+  type: boolean
+  default: false
+  group: Access
+
+- variable: wiki.image.tag
+  label: Wiki content version
+  description: '"develop" follows the latest published wiki; pin a dated tag (e.g. 20261220-ab12cd3) for production.'
+  type: string
+  default: develop
+  group: Wiki
+
+- variable: wiki.autoRefresh.enabled
+  label: Auto-refresh wiki
+  description: Restart on a schedule to pick up the newest wiki content (with a moving tag).
+  type: boolean
+  default: true
+  group: Wiki
+  show_subquestions_if: true
+  subquestions:
+  - variable: wiki.autoRefresh.schedule
+    label: Refresh schedule (cron)
+    type: string
+    default: "0 2 * * *"
+
+- variable: limits.perMinute
+  label: Calls per minute (per user)
+  type: int
+  default: 30
+  group: Limits
+- variable: limits.perDay
+  label: Calls per day (per user)
+  type: int
+  default: 1000
+  group: Limits
+
+- variable: persistence.size
+  label: Data volume size
+  description: Call logs, gap reports and feedback.
+  type: string
+  default: 2Gi
+  group: Storage
