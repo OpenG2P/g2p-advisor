@@ -54,6 +54,8 @@ next-env.d.ts
 
 # --- OS artefacts ------------------------------------------------------------
 .DS_Store
+__MACOSX/
+._*
 Thumbs.db
 ehthumbs.db
 Desktop.ini
