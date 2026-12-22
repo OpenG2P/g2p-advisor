@@ -1,16 +1,17 @@
 apiVersion: v2
 name: openg2p-mcp-server
-description: OpenG2P knowledge server — the OpenG2P wiki over the Model Context Protocol (MCP), for partners' AI tools, with Keycloak login.
+description: A Helm chart for the OpenG2P MCP Server - the OpenG2P wiki for partners' AI tools
 type: application
-# Placeholder — the publishing pipeline sets --version / --app-version.
 version: 0.0.0-develop
-appVersion: develop
 dependencies:
+- name: common
+  repository: https://openg2p.github.io/openg2p-helm
+  version: 2.30.0
 - name: keycloak-init
   version: 1.3.0
   repository: https://openg2p.github.io/openg2p-helm
   condition: keycloak-init.enabled
-home: https://github.com/OpenG2P/g2p-advisor
+icon: https://openg2p.github.io/openg2p-helm/openg2p-logo.png
 keywords:
   - openg2p
   - mcp
@@ -19,7 +20,6 @@ keywords:
 maintainers:
   - email: info@openg2p.org
     name: OpenG2P
-icon: https://openg2p.github.io/openg2p-helm/openg2p-logo.png
 annotations:
   catalog.cattle.io/display-name: "OpenG2P MCP Server"
   openg2p.org/add-to-rancher: ""

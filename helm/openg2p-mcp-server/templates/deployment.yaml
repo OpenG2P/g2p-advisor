@@ -1,102 +1,86 @@
-apiVersion: apps/v1
+apiVersion: {{ include "common.capabilities.deployment.apiVersion" . }}
 kind: Deployment
 metadata:
-  name: {{ include "mcp.fullname" . }}
-  labels: {{- include "mcp.labels" . | nindent 4 }}
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" $) | nindent 4 }}
+  {{- if .Values.commonAnnotations }}
+  annotations: {{- include "common.tplvalues.render" ( dict "value" .Values.commonAnnotations "context" $ ) | nindent 4 }}
+  {{- end }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  strategy: {{- toYaml .Values.updateStrategy | nindent 4 }}
+  {{- if .Values.updateStrategy }}
+  strategy: {{- include "common.tplvalues.render" (dict "value" .Values.updateStrategy "context" $) | nindent 4 }}
+  {{- end }}
   selector:
-    matchLabels: {{- include "mcp.selectorLabels" . | nindent 6 }}
+    matchLabels: {{- include "common.labels.matchLabels" (dict "customLabels" .Values.podLabels "context" $) | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "mcp.labels" . | nindent 8 }}
-      annotations:
-        # Wiki content tag in the pod spec, so pinning a new tag rolls the pods.
-        openg2p.org/wiki-content: {{ .Values.wiki.image.tag | quote }}
-    spec:
-      {{- with .Values.image.pullSecrets }}
-      imagePullSecrets:
-        {{- range . }}
-        - name: {{ . }}
-        {{- end }}
+      labels: {{- include "common.labels.standard" (dict "customLabels" .Values.podLabels "context" $) | nindent 8 }}
+      {{- if .Values.podAnnotations }}
+      annotations: {{- include "common.tplvalues.render" (dict "value" .Values.podAnnotations "context" $) | nindent 8 }}
       {{- end }}
-      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "mcpServer.serviceAccountName" . }}
+      {{- include "mcpServer.imagePullSecrets" . | nindent 6 }}
+      {{- if .Values.affinity }}
+      affinity: {{- include "common.tplvalues.render" ( dict "value" .Values.affinity "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if .Values.nodeSelector }}
+      nodeSelector: {{- include "common.tplvalues.render" ( dict "value" .Values.nodeSelector "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if .Values.tolerations }}
+      tolerations: {{- include "common.tplvalues.render" (dict "value" .Values.tolerations "context" $) | nindent 8 }}
+      {{- end }}
+      {{- if and .Values.podSecurityContext .Values.podSecurityContext.enabled }}
+      securityContext: {{- include "common.tplvalues.render" (dict "value" (omit .Values.podSecurityContext "enabled") "context" $) | nindent 8 }}
+      {{- end }}
       initContainers:
-        # Copies the wiki (pages, raw sources, workflows, embeddings) into /wiki.
         - name: wiki-content
-          image: "{{ .Values.wiki.image.repository }}:{{ .Values.wiki.image.tag }}"
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.wiki.image "global" .Values.global) }}
           imagePullPolicy: {{ .Values.wiki.image.pullPolicy }}
-          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- if and .Values.containerSecurityContext .Values.containerSecurityContext.enabled }}
+          securityContext: {{- include "common.tplvalues.render" (dict "value" (omit .Values.containerSecurityContext "enabled") "context" $) | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: wiki
               mountPath: /wiki
       containers:
-        - name: mcp-server
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        - name: {{ include "common.names.name" . }}
+          image: {{ include "common.images.image" (dict "imageRoot" .Values.image "global" .Values.global) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          {{- if and .Values.containerSecurityContext .Values.containerSecurityContext.enabled }}
+          securityContext: {{- include "common.tplvalues.render" (dict "value" (omit .Values.containerSecurityContext "enabled") "context" $) | nindent 12 }}
+          {{- end }}
+          env: {{- include "mcpServer.envVars" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
-          env:
-            - name: MCP_PORT
-              value: {{ .Values.containerPort | quote }}
-            - name: MCP_PUBLIC_URL
-              value: "https://{{ include "mcp.hostname" . }}/mcp"
-            - name: MCP_PUBLIC_ACCESS
-              value: {{ ternary "1" "0" .Values.auth.publicAccess | quote }}
-            - name: MCP_API_KEYS
-              value: {{ ternary "1" "0" .Values.auth.apiKeys.enabled | quote }}
-            - name: MCP_LIMIT_PER_MINUTE
-              value: {{ .Values.limits.perMinute | quote }}
-            - name: MCP_LIMIT_PER_DAY
-              value: {{ .Values.limits.perDay | quote }}
-            - name: MCP_TENANT_LIMITS
-              value: {{ .Values.limits.tenants | toJson | quote }}
-            {{- if .Values.auth.keycloak.enabled }}
-            - name: KEYCLOAK_ISSUER
-              value: {{ include "mcp.keycloakIssuer" . | quote }}
-            - name: KEYCLOAK_JWKS_URL
-              value: {{ tpl .Values.auth.keycloak.jwksUrl . | quote }}
-            - name: KEYCLOAK_AUDIENCE
-              value: {{ .Values.auth.keycloak.clientId | quote }}
-            - name: KEYCLOAK_ROLE_CLIENT
-              value: {{ .Values.auth.keycloak.clientId | quote }}
-            - name: KEYCLOAK_REQUIRED_ROLE
-              value: {{ .Values.auth.keycloak.requiredRole | quote }}
-            - name: KEYCLOAK_TENANT_CLAIM
-              value: {{ .Values.auth.keycloak.tenantClaim | quote }}
-            {{- end }}
-            {{- with .Values.extraEnv }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
+              protocol: TCP
+          {{- if .Values.resources }}
+          resources: {{- include "common.tplvalues.render" (dict "value" .Values.resources "context" $) | nindent 12 }}
+          {{- end }}
+          {{- if and .Values.startupProbe .Values.startupProbe.enabled }}
+          startupProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.startupProbe "enabled") "context" $) | nindent 12 }}
+          {{- end }}
+          {{- if and .Values.livenessProbe .Values.livenessProbe.enabled }}
+          livenessProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.livenessProbe "enabled") "context" $) | nindent 12 }}
+          {{- end }}
+          {{- if and .Values.readinessProbe .Values.readinessProbe.enabled }}
+          readinessProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.readinessProbe "enabled") "context" $) | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: wiki
               mountPath: /wiki
               readOnly: true
             - name: data
               mountPath: /data
-          startupProbe: {{- toYaml .Values.startupProbe | nindent 12 }}
-          livenessProbe: {{- toYaml .Values.livenessProbe | nindent 12 }}
-          readinessProbe: {{- toYaml .Values.readinessProbe | nindent 12 }}
-          resources: {{- toYaml .Values.resources | nindent 12 }}
       volumes:
         - name: wiki
           emptyDir: {}
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ include "mcp.fullname" . }}-data
+            claimName: {{ include "common.names.fullname" . }}
           {{- else }}
           emptyDir: {}
           {{- end }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
-      {{- end }}

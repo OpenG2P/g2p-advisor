@@ -164,7 +164,9 @@ const TENANT_LIMITS = (() => {
 function rolesOf(p: JWTPayload): string[] {
   const ra = (p.resource_access as Record<string, { roles?: string[] }> | undefined)?.[KC.roleClient]?.roles ?? [];
   const realm = (p.realm_access as { roles?: string[] } | undefined)?.roles ?? [];
-  return [...ra, ...realm];
+  // OpenG2P's keycloak-init also maps the client's roles to a flat "client_roles" claim.
+  const flat = Array.isArray(p.client_roles) ? (p.client_roles as string[]) : [];
+  return [...ra, ...realm, ...flat];
 }
 
 async function callerFromJwt(token: string, client: string): Promise<Caller | "invalid" | "forbidden"> {

@@ -1,29 +1,33 @@
 {{- if and .Values.istio.enabled .Values.istio.virtualservice.enabled }}
-{{- $hostname := default (include "mcp.hostname" .) (tpl .Values.istio.virtualservice.host .) }}
+{{- $host := include "common.tplvalues.render" (dict "value" .Values.istio.virtualservice.host "context" $) }}
 apiVersion: networking.istio.io/v1alpha3
 kind: VirtualService
 metadata:
-  name: {{ include "mcp.fullname" . }}
-  labels: {{- include "mcp.labels" . | nindent 4 }}
+  name: {{ include "common.names.fullname" . }}
+  labels: {{- include "common.labels.standard" (dict "customLabels" .Values.commonLabels "context" $) | nindent 4 }}
+  {{- if .Values.commonAnnotations }}
+  annotations: {{- include "common.tplvalues.render" ( dict "value" .Values.commonAnnotations "context" $ ) | nindent 4 }}
+  {{- end }}
 spec:
   hosts:
-    - {{ $hostname | quote }}
+    - {{ $host | quote }}
   gateways:
-    - {{ default (include "mcp.fullname" .) .Values.istio.virtualservice.gateway }}
+    - {{ default (include "common.names.fullname" .) .Values.istio.virtualservice.gateway }}
   http:
-    - headers:
+    # /mcp is the endpoint; /.well-known tells AI tools where to sign in.
+    - match:
+        - uri:
+            prefix: /mcp
+        - uri:
+            prefix: /.well-known/oauth-protected-resource
+      headers:
         request:
           set:
-            x-forwarded-host: {{ $hostname | quote }}
+            x-forwarded-host: {{ $host | quote }}
             x-forwarded-proto: https
-      match:
-        - uri:
-            prefix: {{ .Values.istio.virtualservice.prefix }}
       route:
         - destination:
-            host: {{ include "mcp.fullname" . }}
+            host: {{ include "common.names.fullname" . }}
             port:
               number: {{ .Values.service.port }}
-      # Workflows (e.g. requirements analysis) make long tool calls.
-      timeout: 300s
 {{- end }}

@@ -1,9 +1,9 @@
 # OpenG2P MCP server image.
 #
-#   docker build -f docker/mcp-server/Dockerfile -t openg2p/g2p-mcp-server:develop .
+#   docker build -f docker/mcp-server/Dockerfile -t openg2p/openg2p-mcp-server:develop .
 #
 # Code only — the wiki is NOT baked in. At runtime the Helm chart's init
-# container copies a wiki content image (openg2p/g2p-wiki-content, built from
+# container copies a wiki content image (openg2p/openg2p-wiki-content, built from
 # the g2p-wiki repo) into /wiki. The embedding model is baked in so the pod
 # never downloads anything at runtime.
 

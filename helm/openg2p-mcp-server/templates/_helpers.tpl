@@ -1,41 +1,39 @@
-{{- define "mcp.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{- define "mcp.fullname" -}}
-{{- if .Values.fullnameOverride -}}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
-{{- else if contains (include "mcp.name" .) .Release.Name -}}
-{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{/*
+Create the name of the service account to use
+*/}}
+{{- define "mcpServer.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{ default (include "common.names.fullname" .) .Values.serviceAccount.name }}
 {{- else -}}
-{{- printf "%s-%s" .Release.Name (include "mcp.name" .) | trunc 63 | trimSuffix "-" -}}
+{{ default "default" .Values.serviceAccount.name }}
 {{- end -}}
 {{- end -}}
 
-{{- define "mcp.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "mcp.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+{{/*
+Return the proper Docker Image Registry Secret Names
+*/}}
+{{- define "mcpServer.imagePullSecrets" -}}
+{{- include "common.images.pullSecrets" (dict "images" (list .Values.image .Values.wiki.image) "global" .Values.global) -}}
 {{- end -}}
 
-{{- define "mcp.labels" -}}
-{{ include "mcp.selectorLabels" . }}
-helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/part-of: openg2p
-{{- with .Values.commonLabels }}
-{{ toYaml . }}
+{{/*
+Render Env values section
+*/}}
+{{- define "mcpServer.baseEnvVars" -}}
+{{- $context := .context -}}
+{{- range $k, $v := .envVars }}
+- name: {{ $k }}
+{{- if or (kindIs "int64" $v) (kindIs "float64" $v) (kindIs "bool" $v) }}
+  value: {{ $v | quote }}
+{{- else if kindIs "string" $v }}
+  value: {{ include "common.tplvalues.render" ( dict "value" $v "context" $context ) | squote }}
+{{- else }}
+  valueFrom: {{- include "common.tplvalues.render" ( dict "value" $v "context" $context ) | nindent 4}}
+{{- end }}
 {{- end }}
 {{- end -}}
 
-{{/* Keycloak issuer: explicit, else <global.keycloakBaseUrl>/realms/<realm>. */}}
-{{- define "mcp.keycloakIssuer" -}}
-{{- if .Values.auth.keycloak.issuer -}}
-{{- tpl .Values.auth.keycloak.issuer . | trimSuffix "/" -}}
-{{- else -}}
-{{- printf "%s/realms/%s" (required "Set global.keycloakBaseUrl (or auth.keycloak.issuer) when auth.keycloak.enabled" .Values.global.keycloakBaseUrl | trimSuffix "/") .Values.auth.keycloak.realm -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "mcp.hostname" -}}
-{{- tpl .Values.hostname . -}}
+{{- define "mcpServer.envVars" -}}
+{{- $envVars := merge (deepCopy .Values.envVars) (deepCopy .Values.envVarsFrom) -}}
+{{- include "mcpServer.baseEnvVars" (dict "envVars" $envVars "context" $) }}
 {{- end -}}

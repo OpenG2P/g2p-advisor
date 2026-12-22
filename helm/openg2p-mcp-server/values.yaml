@@ -1,126 +1,146 @@
-## OpenG2P MCP server.
-##
-## Two images:
-##   image      — the server code (openg2p/g2p-mcp-server, from g2p-advisor)
-##   wiki.image — the knowledge (openg2p/g2p-wiki-content, from g2p-wiki):
-##                copied into the pod by an init container at every start.
-## Updating the wiki = a new content image + a pod restart (see wiki.autoRefresh).
-
 global:
-  # External Keycloak base URL, e.g. https://keycloak.openg2p.example.org
-  keycloakBaseUrl: ""
+  mcpHostname: 'mcp.trial.openg2p.org'
 
-## Public hostname partners' AI tools connect to: https://<hostname>/mcp
-hostname: mcp.openg2p.sandbox.net
+  # Keycloak (the commons-keycloak deployment in this namespace).
+  keycloakBaseUrl: 'https://keycloak.{{ .Release.Namespace }}.openg2p.org'
+  # Partner accounts get their own realm, separate from OpenG2P staff.
+  # Created by keycloak-init if absent.
+  keycloakRealm: 'mcp-partners'
+  keycloakIssuerUrl: '{{ tpl .Values.global.keycloakBaseUrl $ }}/realms/{{ tpl .Values.global.keycloakRealm $ }}'
+  # Signing keys are read in-cluster, so token checks do not depend on the public route.
+  keycloakJwksUrl: 'http://commons-keycloak/realms/{{ tpl .Values.global.keycloakRealm $ }}/protocol/openid-connect/certs'
+  # OAuth client partners' AI tools sign in with; also the token audience.
+  mcpClientId: 'openg2p-mcp'
+
+nameOverride: mcp-server
 
 replicaCount: 1
-
-image:
-  repository: openg2p/g2p-mcp-server
-  tag: develop
-  pullPolicy: Always
-  pullSecrets: []
-
-## Wiki content
-wiki:
-  image:
-    repository: openg2p/g2p-wiki-content
-    # "develop" follows the latest published wiki (use with autoRefresh).
-    # For production pin an immutable tag, e.g. 20261220-ab12cd3, and upgrade deliberately.
-    tag: develop
-    pullPolicy: Always
-  autoRefresh:
-    # Restarts the server on a schedule so it picks up the newest content image.
-    # Only useful with a moving tag such as "develop".
-    enabled: true
-    schedule: "0 2 * * *" # daily 02:00 (cluster time)
-    kubectlImage: bitnami/kubectl:1.31
-
-## Access
-auth:
-  keycloak:
-    enabled: true
-    # Realm holding partner accounts. Must match the realm key under keycloak-init.realms below.
-    realm: openg2p-partners
-    # Issuer = external URL (what tokens carry in "iss"). Defaults to <global.keycloakBaseUrl>/realms/<realm>.
-    issuer: ""
-    # Signing keys are fetched in-cluster; empty = <issuer>/protocol/openid-connect/certs.
-    jwksUrl: 'http://commons-keycloak/realms/{{ .Values.auth.keycloak.realm }}/protocol/openid-connect/certs'
-    clientId: openg2p-mcp # audience + role client
-    requiredRole: partner # client role partners must hold
-    tenantClaim: tenant # token claim naming the partner organisation (user attribute "tenant")
-  # Static API keys (for scripts/CI or tools without OAuth). Keys are kept on the
-  # data volume and managed with: kubectl exec deploy/<release> -- node_modules/.bin/tsx scripts/mcp-key.ts create <tenant> "<label>"
-  apiKeys:
-    enabled: false
-  # Keyless public tier (search only). Off: the server is for partners only.
-  publicAccess: false
-
-## Usage limits per user (Keycloak) or per key. Counted on tool calls and workflow use only.
-limits:
-  perMinute: 30
-  perDay: 1000
-  # Per-tenant overrides, e.g. {"agri-dept": {"per_minute": 60, "per_day": 5000}}
-  tenants: {}
-
-## Call logs, gap reports and feedback (feed the wiki improvement loop). Keep them.
-persistence:
-  enabled: true
-  size: 2Gi
-  storageClass: ""
-  accessModes: [ReadWriteOnce]
-
-## Recreate avoids two pods fighting over the ReadWriteOnce data volume during a restart.
+# The data volume is ReadWriteOnce, so the old pod must stop before the new one starts.
 updateStrategy:
   type: Recreate
+serviceAccount:
+  create: false
+  name: ""
 
-service:
-  type: ClusterIP
-  port: 80
-containerPort: 3333
+image:
+  repository: openg2p/openg2p-mcp-server
+  tag: "develop"
+  pullPolicy: Always
 
-extraEnv: []
-
-resources:
-  requests:
-    cpu: 200m
-    memory: 768Mi
-  limits:
-    memory: 1536Mi
+# ---------------------------------------------------------------------------
+# Wiki content - published by the g2p-wiki repo as its own image, at its own
+# version. An init container copies it into the pod at every start, so updating
+# the wiki means a new content image and a restart, never a server release.
+# ---------------------------------------------------------------------------
+wiki:
+  image:
+    repository: openg2p/openg2p-wiki-content
+    # "develop" follows the latest wiki. To pin, use a published version
+    # (0.0.0-develop.<n> or a release N.N.N) and turn autoRefresh off.
+    tag: "develop"
+    pullPolicy: Always
+  # Restarts the server on a schedule so that it picks up the newest "develop" content.
+  autoRefresh:
+    enabled: true
+    schedule: "0 2 * * *"
+    image:
+      repository: alpine/k8s
+      tag: "1.31.0"
+      pullPolicy: IfNotPresent
 
 podSecurityContext:
+  enabled: true
   fsGroup: 1000
 containerSecurityContext:
+  enabled: true
   runAsUser: 1000
   runAsNonRoot: true
   allowPrivilegeEscalation: false
 
-startupProbe:
-  httpGet: { path: /health, port: http }
-  periodSeconds: 5
-  failureThreshold: 60
-livenessProbe:
-  httpGet: { path: /health, port: http }
-  periodSeconds: 20
-readinessProbe:
-  httpGet: { path: /health, port: http }
-  periodSeconds: 10
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1536Mi
 
-nodeSelector: {}
-tolerations: []
-affinity: {}
-commonLabels: {}
+service:
+  type: ClusterIP
+  port: 80
+  externalTrafficPolicy: Cluster
+
+# Call logs, gap reports, feedback and (if enabled) API key hashes.
+persistence:
+  enabled: true
+  size: 2Gi
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+
+envVars:
+  MCP_PORT: '{{ .Values.containerPort }}'
+  MCP_PUBLIC_URL: 'https://{{ tpl .Values.global.mcpHostname $ }}/mcp'
+  KEYCLOAK_ISSUER: '{{ tpl .Values.global.keycloakIssuerUrl $ }}'
+  KEYCLOAK_JWKS_URL: '{{ tpl .Values.global.keycloakJwksUrl $ }}'
+  KEYCLOAK_AUDIENCE: '{{ tpl .Values.global.mcpClientId $ }}'
+  KEYCLOAK_ROLE_CLIENT: '{{ tpl .Values.global.mcpClientId $ }}'
+  KEYCLOAK_REQUIRED_ROLE: 'MCP_PARTNER'
+  KEYCLOAK_TENANT_CLAIM: 'tenant'
+  # "1" also accepts static API keys, for scripts that cannot sign in.
+  MCP_API_KEYS: '0'
+  # "1" opens wiki search to anyone without signing in.
+  MCP_PUBLIC_ACCESS: '0'
+  # Usage limits per signed-in user (tool calls and workflow use).
+  MCP_LIMIT_PER_MINUTE: '30'
+  MCP_LIMIT_PER_DAY: '1000'
+  # Per-tenant overrides, e.g. {"agri-dept":{"per_minute":60,"per_day":5000}}
+  MCP_TENANT_LIMITS: '{}'
+
+envVarsFrom: {}
+
+startupProbe:
+  enabled: true
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 30
+  successThreshold: 1
+livenessProbe:
+  enabled: true
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 20
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 6
+  successThreshold: 1
+readinessProbe:
+  enabled: true
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 6
+  successThreshold: 1
+
+containerPort: 3333
 
 istio:
   enabled: true
   virtualservice:
     enabled: true
-    host: ""
+    host: '{{ tpl .Values.global.mcpHostname $ }}'
+    # Partners connect from outside: use the cluster's public gateway if "internal" is VPN-only.
     gateway: "internal"
-    prefix: /
   gateway:
     enabled: false
-    host: ""
+    host: '{{ tpl .Values.global.mcpHostname $ }}'
     ingressController:
       istio: ingressgateway
     httpTlsRedirect: false
@@ -130,8 +150,13 @@ istio:
       mode: SIMPLE
       credentialName: ""
 
-## Creates the partner realm, the MCP client, its "partner" role and token mappers
-## in the namespace's Keycloak (OpenG2P keycloak-init chart; idempotent).
+# ---------------------------------------------------------------------------
+# keycloak-init - creates the partner realm, the MCP client and its role.
+# It adds the client's audience and role mappers itself; only "tenant" is ours.
+#
+# To give a partner access: create the user in this realm, set the "tenant"
+# attribute, and assign the client role MCP_PARTNER.
+# ---------------------------------------------------------------------------
 keycloak-init:
   enabled: true
   keycloak:
@@ -141,48 +166,44 @@ keycloak-init:
     existingSecret: 'commons-keycloak'
     existingSecretKey: 'admin-password'
   realms:
-    openg2p-partners:
+    '{{ tpl .Values.global.keycloakRealm $ }}':
       displayName: OpenG2P Partners
+      # Keycloak 24+ drops user attributes that are not declared.
       userProfileAttributes:
         - name: tenant
-          displayName: Partner organisation (tenant)
+          displayName: Partner organisation
           permissions:
             view: [admin, user]
             edit: [admin]
           validations:
-            length: { max: 64 }
+            length: {max: 64}
           multivalued: false
       clients:
-        - clientId: openg2p-mcp
-          name: OpenG2P MCP server
-          description: OAuth client used by partners' AI tools (Claude, Claude Code, Cursor, …) to sign in to the OpenG2P MCP server.
-          # AI tools are public clients: no secret, PKCE instead.
+        - clientId: '{{ tpl .Values.global.mcpClientId $ }}'
+          name: OpenG2P MCP Server
+          description: Used by partners' AI tools to sign in to the OpenG2P MCP server.
+          # Desktop and web AI tools cannot keep a secret, so public client + PKCE.
           publicClient: true
           redirectUris:
-            # Claude (web/desktop/mobile) custom connectors
-            - "https://claude.ai/api/mcp/auth_callback"
-            - "https://claude.com/api/mcp/auth_callback"
-            # Local tools (Claude Code, Cursor, VS Code) use a loopback callback on a random port
-            - "http://localhost*"
-            - "http://127.0.0.1*"
+            - 'https://claude.ai/api/mcp/auth_callback'
+            - 'https://claude.com/api/mcp/auth_callback'
+            # Local tools (Claude Code, Cursor, VS Code) listen on a random port.
+            # Keycloak ignores the port for these two hosts. Keep the "/": without
+            # it, "http://localhost*" would also accept http://localhost.evil.com.
+            - 'http://localhost/*'
+            - 'http://127.0.0.1/*'
           webOrigins: ["+"]
           attributes:
             pkce.code.challenge.method: S256
           protocolMappers:
-            - name: audience-openg2p-mcp
-              protocolMapper: oidc-audience-mapper
-              config:
-                included.client.audience: openg2p-mcp
-                access.token.claim: "true"
-                id.token.claim: "false"
             - name: tenant
               protocolMapper: oidc-usermodel-attribute-mapper
               config:
                 user.attribute: tenant
                 claim.name: tenant
                 jsonType.label: String
-                access.token.claim: "true"
-                id.token.claim: "true"
-                userinfo.token.claim: "true"
+                access.token.claim: true
+                id.token.claim: true
+                userinfo.token.claim: true
           clientRoles:
-            - partner
+            - "MCP_PARTNER"
