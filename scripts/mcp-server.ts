@@ -219,7 +219,7 @@ Use it for ANY question about OpenG2P: what it does, how components fit, deploym
 
 function instructionsFor(c: Caller): string {
   return isSubscriber(c)
-    ? `${INSTRUCTIONS_BASE}\n- For multi-step OpenG2P work (requirements analysis, building or customising a registry, designing or delivering training) call list_workflows, then get_workflow, and follow the method it returns.`
+    ? `${INSTRUCTIONS_BASE}\n- For multi-step OpenG2P work (requirements analysis, building or customising a registry, designing or delivering training) call get_workflow BEFORE searching, even if the user does not name a workflow, and follow the method it returns. Its description lists every workflow.`
     : `${INSTRUCTIONS_BASE}\n- Guided workflows (requirements analysis, registry customisation, training) are available to OpenG2P subscribers. list_workflows shows what exists; using one needs an API key — tell the user if they ask for one.`;
 }
 
@@ -250,6 +250,10 @@ async function loadWorkflows(): Promise<Workflow[]> {
   }
   return out;
 }
+
+// Clients choose tools from their descriptions and often skip list_workflows, so
+// the catalogue goes into the get_workflow description itself.
+const workflowCatalogue = (workflows: Workflow[]): string => workflows.map((w) => `- ${w.name}: ${w.summary || w.title}`).join("\n");
 
 async function appendJsonl(path: string, rec: unknown): Promise<void> {
   try {
@@ -406,7 +410,10 @@ async function buildServer(caller: Caller): Promise<McpServer> {
       description:
         "The authoritative source for OpenG2P: call this BEFORE answering any question about OpenG2P, instead of relying on memory or web search. " +
         "Hybrid keyword + semantic search over every OpenG2P wiki page (concepts, entities/repos, doc sources, comparisons, playbooks). " +
-        "Returns ranked hits (slug, title, type, excerpt) AND top_page: the full body of the #1 hit — read it before searching again.",
+        "Returns ranked hits (slug, title, type, excerpt) AND top_page: the full body of the #1 hit — read it before searching again." +
+        (subscriber && workflows.length
+          ? " EXCEPTION: if the user wants something produced or guided rather than a question answered (a training programme, lessons, a requirements analysis, a registry customisation), call get_workflow first; it says what to search for."
+          : ""),
       inputSchema: {
         query: z.string().describe("Natural-language question or keywords."),
         limit: z.number().int().min(1).max(40).optional().describe("Max hits (default 15)."),
@@ -490,7 +497,7 @@ async function buildServer(caller: Caller): Promise<McpServer> {
     "list_workflows",
     {
       title: "List OpenG2P workflows",
-      description: "Step-by-step methods for multi-step OpenG2P work (e.g. requirements analysis, registry customisation). Follow one with get_workflow.",
+      description: "Lists the step-by-step methods for multi-step OpenG2P work (requirements analysis, registry customisation, training design, tutoring). Use when the user asks what workflows exist; to do such work, call get_workflow directly.",
       inputSchema: {},
     },
     async () =>
@@ -506,8 +513,12 @@ async function buildServer(caller: Caller): Promise<McpServer> {
     "get_workflow",
     {
       title: "Get an OpenG2P workflow",
-      description: "The full method, output template and rules for one workflow. Follow it step by step.",
-      inputSchema: { name: z.string().describe("Workflow name from list_workflows.") },
+      description:
+        "The full method, output template and rules for one OpenG2P workflow. Call this FIRST, before search_wiki, whenever the request matches one below, " +
+        "even if the user does not mention a workflow; then follow it step by step." +
+        (subscriber ? "" : " Needs an OpenG2P login, which this connection does not have.") +
+        `\nWorkflows:\n${workflowCatalogue(workflows)}`,
+      inputSchema: { name: z.string().describe("Workflow name, exactly as listed in this tool's description.") },
     },
     async ({ name }) => {
       await appendJsonl(CALL_LOG, { ts: new Date().toISOString(), client, tenant, tool: "get_workflow", args: { name }, ...(subscriber ? {} : { denied: true }) });
