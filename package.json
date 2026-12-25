@@ -25,7 +25,7 @@
     "dotenv": "^16.4.5",
     "gray-matter": "^4.0.3",
     "lucide-react": "^0.460.0",
-    "mammoth": "^1.12.0",
+    "mammoth": "^1.12.3",
     "next": "^14.2.18",
     "openai": "^4.77.0",
     "pdf-parse": "^1.1.1",
