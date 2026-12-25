@@ -18,7 +18,7 @@ import "dotenv/config";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { getAllSearchablePages } from "../src/lib/wiki/client";
+import { getAllSearchablePages, searchText } from "../src/lib/wiki/client";
 import { embedText, embeddingsPath, EMBED_DIM, EMBED_MODEL } from "../src/lib/wiki/embeddings";
 
 interface EmbeddingFile {
@@ -60,8 +60,9 @@ async function main(): Promise<void> {
     if (!page.slug) continue;
     // Cap body length fed to the model — bge handles ~512 tokens; the lead of
     // a page carries its topic. Title + first ~2000 chars is plenty for recall.
-    const text = `${page.title}\n\n${page.body.slice(0, 2000)}`;
-    const hash = contentHash(page.title, page.body);
+    const body = searchText(page.body);
+    const text = `${page.title}\n\n${body.slice(0, 2000)}`;
+    const hash = contentHash(page.title, body);
     const cached = prior.get(page.slug);
     if (cached && cached.hash === hash) {
       outPages.push({ slug: page.slug, hash, vector: cached.vector });

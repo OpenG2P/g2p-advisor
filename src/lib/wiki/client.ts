@@ -198,6 +198,16 @@ function tokenize(text: string): string[] {
     .filter((t) => t.length >= 2);
 }
 
+// GitHub links the wiki adds around code paths: [`path`](https://github.com/...).
+const CODE_LINK = /\[(`[^`\n]+`)\]\(https:\/\/github\.com\/[^)\s]+\)/g;
+
+/** Page text for ranking, without the links the wiki adds (inline and in the
+ *  closing "Links in the source" list): they would skew the scores. */
+export function searchText(body: string): string {
+  const i = body.lastIndexOf("\n## Links in the source\n");
+  return (i < 0 ? body : `${body.slice(0, i).trimEnd()}\n`).replace(CODE_LINK, "$1");
+}
+
 interface Bm25Doc {
   page: WikiPage;
   tf: Map<string, number>; // weighted term frequency (title×TITLE_WEIGHT + body)
@@ -218,7 +228,7 @@ function buildBm25Index(pages: WikiPage[]): Bm25Index {
 
   for (const page of pages) {
     const titleTokens = tokenize(page.title);
-    const bodyTokens = tokenize(page.body);
+    const bodyTokens = tokenize(searchText(page.body));
     const tf = new Map<string, number>();
     for (const tok of titleTokens) tf.set(tok, (tf.get(tok) ?? 0) + TITLE_WEIGHT);
     for (const tok of bodyTokens) tf.set(tok, (tf.get(tok) ?? 0) + 1);
@@ -259,9 +269,15 @@ function buildExcerpt(body: string, queryTerms: string[]): string {
   const rawStart = Math.max(0, center - 200);
   const rawEnd = Math.min(body.length, center + 400);
   const prevBreak = body.lastIndexOf("\n\n", rawStart);
-  const start = prevBreak >= 0 && rawStart - prevBreak < 200 ? prevBreak + 2 : rawStart;
+  let start = prevBreak >= 0 && rawStart - prevBreak < 200 ? prevBreak + 2 : rawStart;
   const nextBreak = body.indexOf("\n\n", rawEnd);
-  const end = nextBreak >= 0 && nextBreak - rawEnd < 200 ? nextBreak : rawEnd;
+  let end = nextBreak >= 0 && nextBreak - rawEnd < 200 ? nextBreak : rawEnd;
+  // Never cut a code link in half: a truncated URL looks real but does not open.
+  for (const m of body.matchAll(CODE_LINK)) {
+    const linkEnd = m.index + m[0].length;
+    if (m.index < start && start < linkEnd) start = m.index;
+    if (m.index < end && end < linkEnd) end = linkEnd;
+  }
   return body.slice(start, end).trim();
 }
 
