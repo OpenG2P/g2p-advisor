@@ -1,7 +1,0 @@
-# Build context is the repo root; send only what the image needs.
-*
-!package.json
-!package-lock.json
-!tsconfig.json
-!src/**
-!scripts/**

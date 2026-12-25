@@ -625,12 +625,7 @@ function safeParse(json: string): unknown {
  * Dispatch a tool call to the WikiClient. Returns the result as a JSON string
  * (which is what OpenAI expects in the tool message content).
  */
-/**
- * Execute one wiki tool by name. Exported so the MCP server
- * (scripts/mcp-server.ts) serves exactly the same tool behaviour as chat —
- * same search, same top_page auto-fetch, same truncation.
- */
-export async function dispatchTool(
+async function dispatchTool(
   name: string,
   argsJson: string,
   recording?: RecordingContext,
